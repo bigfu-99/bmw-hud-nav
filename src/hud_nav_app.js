@@ -7,6 +7,7 @@
  * display. Stays ACTIVE while the HUD is enabled so leaving the page does
  * not unload the overlay.
  */
+var fs = require('fs');
 var path = require('path');
 var OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 var logging = require('oap-sdk/src/logging/logging');
@@ -51,6 +52,24 @@ var PRESS_DEDUPE_MS = 400;
 var UI_TICK_MS = 1000;
 var FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
 
+var BOOT_LOG = process.env.BMW_HUD_NAV_BOOT_LOG || '/tmp/bmw_hud_nav_boot.log';
+var BOOT_MAX_LINES = 80;
+
+function boot(msg) {
+    var line = new Date().toISOString() + ' ' + String(msg == null ? '' : msg);
+    try { if (logger && logger.info) logger.info('boot: ' + msg); } catch (e0) { /* ignore */ }
+    try {
+        var prev = '';
+        try { if (fs.existsSync(BOOT_LOG)) prev = fs.readFileSync(BOOT_LOG, 'utf8'); } catch (e1) { prev = ''; }
+        var lines = prev ? prev.split('\n') : [];
+        if (lines.length && lines[lines.length - 1] === '') lines.pop();
+        lines.push(line);
+        if (lines.length > BOOT_MAX_LINES) lines = lines.slice(lines.length - BOOT_MAX_LINES);
+        fs.writeFileSync(BOOT_LOG, lines.join('\n') + '\n');
+    } catch (e) { /* never block start */ }
+}
+
+
 function isTrue(raw) {
     return raw === true || raw === 'true' || raw === 1 || raw === '1';
 }
@@ -78,11 +97,20 @@ class HudNavApp extends OnlineApp {
         this._guide = null;
         this._hud = null;
 
+        this._calledInitialized = false;
         this.on('initialized', function () {
             var self = this;
-            this._appInitialized().catch(function (err) {
-                logger.error('bmw_hud_nav init failed: ' + (err && err.message || err));
-            });
+            try {
+                Promise.resolve(this._appInitialized()).catch(function (err) {
+                    logger.error('bmw_hud_nav init failed: ' + (err && err.message || err));
+                    boot('init promise failed: ' + (err && err.message || err));
+                    self._ensureInitialized('init-promise-fail');
+                });
+            } catch (err) {
+                logger.error('bmw_hud_nav init threw: ' + (err && err.message || err));
+                boot('init threw: ' + (err && err.message || err));
+                self._ensureInitialized('init-threw');
+            }
         }.bind(this));
         this.on('shutdown', function (reason) { this._handleShutdown(reason); }.bind(this));
         this.on('error', function (err) {
@@ -96,55 +124,129 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var loaded = settings.load(this);
-        this._values = loaded.values;
-        logger.info('bmw_hud_nav v' + ((this._packageJson && this._packageJson.version) || '2.0.0') +
-            ' (vector 3D) starting, settings ' + (loaded.file || 'defaults'));
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.4';
+        try {
+            var loaded = settings.load(this);
+            this._values = loaded.values;
+            boot('settings ' + (loaded.file || 'defaults'));
+        } catch (e) {
+            this._values = Object.assign({}, settings.DEFAULTS);
+            boot('settings load failed: ' + (e && e.message || e));
+            logger.warn('settings load failed: ' + (e && e.message || e));
+        }
+        logger.info('bmw_hud_nav v' + ver + ' (vector 3D) starting');
+        boot('bmw_hud_nav v' + ver + ' starting, foreground=' + this._startedForeground());
 
+        var foregroundStart = this._startedForeground();
+
+        function afterInitialized() {
+            self._initializedFlag = true;
+            self._keepAlive();
+            self._startUiTick();
+            self._startHudSafe();
+            if (foregroundStart) {
+                self._sawForeground = true;
+                self._setPageVisible(true);
+            }
+            var lastUuid = self.getLastExecutedEntryPointUuid && self.getLastExecutedEntryPointUuid();
+            return lastUuid ? self._onEntryPointExecute(lastUuid) : undefined;
+        }
+
+        function finish(reason) {
+            boot(reason || 'ready for initialized()');
+            if (foregroundStart || (self._values && self._values.enabled)) {
+                try { self.registerActive(); boot('registerActive'); } catch (e) {
+                    boot('registerActive failed: ' + (e && e.message || e));
+                }
+            }
+            return self._ensureInitialized(reason).then(function () {
+                return afterInitialized();
+            }).catch(function (err) {
+                boot('afterInitialized failed: ' + (err && err.message || err));
+                logger.error('bmw_hud_nav afterInitialized failed: ' + (err && err.message || err));
+            });
+        }
+
+        if (!this.rhmiApplication) {
+            logger.info('no RhmiApplication for this start reason; initializing without a screen');
+            boot('no RhmiApplication');
+            return finish('no-rhmi');
+        }
+
+        return Promise.resolve()
+            .then(function () { return self._setupRhmi(); })
+            .then(function () {
+                boot('RHMI ready');
+                return self._registerEntryPoints();
+            })
+            .then(function () { boot('entry point registered'); })
+            .catch(function (err) {
+                var msg = err && err.message || err;
+                boot('RHMI/entry setup failed: ' + msg);
+                logger.error('bmw_hud_nav RHMI/entry setup failed: ' + msg);
+            })
+            .then(function () { return finish('rhmi-path'); });
+    }
+
+    _ensureInitialized(reason) {
+        if (this._calledInitialized) return Promise.resolve();
+        try {
+            this._calledInitialized = true;
+            boot('initialized() from ' + (reason || 'unknown'));
+            return Promise.resolve(this.initialized());
+        } catch (e) {
+            boot('initialized() threw: ' + (e && e.message || e));
+            logger.error('initialized() threw: ' + (e && e.message || e));
+            this._calledInitialized = true;
+            return Promise.resolve();
+        }
+    }
+
+    _startHudSafe() {
+        var self = this;
         try {
             this._guide = guidance.start(someipBuilders, logger, {
                 wanted: function () { return !!(self._values && self._values.enabled && !self._values.demo); },
             });
+            boot('guidance started');
         } catch (e) {
             logger.warn('guidance start failed: ' + (e && e.message || e));
+            boot('guidance start failed: ' + (e && e.message || e));
             this._guide = null;
         }
 
         var sigs = null;
         try { sigs = signals.create(someipBuilders, logger); } catch (e) {
             logger.warn('signals create failed: ' + (e && e.message || e));
-        }
-        this._hud = new HudController({ log: logger, settings: this._values, guidance: this._guide, signals: sigs });
-        if (this._values.enabled) {
-            try { this._hud.start(); } catch (e) { logger.warn('HUD start: ' + (e && e.message || e)); }
+            boot('signals create failed: ' + (e && e.message || e));
         }
 
-        if (!this.rhmiApplication) {
-            logger.info('no RhmiApplication for this start reason; initializing without a screen');
-            this._keepAlive();
-            return this.initialized();
-        }
-
-        var foregroundStart = this._startedForeground();
-        return this._setupRhmi()
-            .then(function () { return self._registerEntryPoints(); })
-            .then(function () {
-                if (foregroundStart || (self._values && self._values.enabled)) {
-                    self.registerActive();
-                }
-                return self.initialized();
-            })
-            .then(function () {
-                self._initializedFlag = true;
-                self._keepAlive();
-                self._startUiTick();
-                if (foregroundStart) {
-                    self._sawForeground = true;
-                    self._setPageVisible(true);
-                }
-                var lastUuid = self.getLastExecutedEntryPointUuid && self.getLastExecutedEntryPointUuid();
-                return lastUuid ? self._onEntryPointExecute(lastUuid) : undefined;
+        var Controller = HudNavApp.Controller || HudController;
+        try {
+            this._hud = new Controller({
+                log: logger,
+                settings: this._values,
+                guidance: this._guide,
+                signals: sigs,
             });
+            boot('HudController constructed');
+        } catch (e) {
+            logger.error('HudController construct failed: ' + (e && e.message || e));
+            boot('HudController construct failed: ' + (e && e.message || e));
+            this._hud = null;
+            return;
+        }
+        if (this._values && this._values.enabled && this._hud) {
+            try {
+                this._hud.start();
+                boot('HUD started');
+            } catch (e) {
+                logger.warn('HUD start: ' + (e && e.message || e));
+                boot('HUD start failed: ' + (e && e.message || e));
+            }
+        } else {
+            boot('HUD not started (enabled=' + !!(this._values && this._values.enabled) + ')');
+        }
     }
 
     _startedForeground() {
@@ -195,14 +297,13 @@ class HudNavApp extends OnlineApp {
         });
         rhmi.on('applicationStackChanged', function (stack) {
             try {
-                var hasRoot = false;
-                if (stack && stack.length) {
-                    var i;
-                    for (i = 0; i < stack.length; i++) {
-                        if (stack[i] && (stack[i].type === 'ROOT_APP' || stack[i] === 'ROOT_APP')) hasRoot = true;
-                    }
-                }
-                if (hasRoot) {
+                /* Official apps treat the stack as an object keyed by slot
+                 * (ROOT_APP), not as an array. An object has no .length, so
+                 * the old array walk would miss ROOT_APP and hide the page
+                 * immediately after a tile click. */
+                var keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
+                if (!keys.length) return;
+                if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) {
                     self._sawForeground = true;
                     self._setPageVisible(true);
                 } else if (self._sawForeground) {
@@ -210,6 +311,14 @@ class HudNavApp extends OnlineApp {
                 }
             } catch (e) {
                 logger.warn('stack change: ' + (e && e.message || e));
+            }
+        });
+        rhmi.on('restoreHmi', function () {
+            logger.info('RESTORE_HMI: re-pushing page content');
+            boot('restoreHmi');
+            self._written = {};
+            try { self._paint(); } catch (e) {
+                logger.warn('restoreHmi paint: ' + (e && e.message || e));
             }
         });
         if (this._state.on) {
@@ -452,11 +561,14 @@ class HudNavApp extends OnlineApp {
         this._uiTimer = setInterval(function () {
             try { if (self._visible) self._paint(); } catch (e) { /* ignore */ }
         }, UI_TICK_MS);
-        if (this._uiTimer.unref) this._uiTimer.unref();
+        /* Do not unref: together with the HUD timer this is what keeps Node
+         * from exiting if every other handle (phone server, SDK sockets) is
+         * unref'd or not yet open. */
     }
 
     _handleShutdown(reason) {
         logger.info('shutdown: ' + reason);
+        boot('shutdown: ' + reason);
         if (this._shutdownPromise) return this._shutdownPromise;
         var self = this;
         this._shutdownPromise = Promise.resolve().then(function () {

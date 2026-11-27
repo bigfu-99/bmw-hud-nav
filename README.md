@@ -1,4 +1,12 @@
-# bmw_hud_nav 2.4.3
+# bmw_hud_nav 2.4.4
+
+v2.4.4 fixes the start-up sequence so tapping the HUD Nav tile on iDrive 7
+opens the settings page and keeps the process alive. The app now calls
+`initialized()` even if RHMI or entry-point setup fails, starts the HUD
+only after that (matching `robertn_waze_cluster`), and treats the HMI
+application stack as an object with a `ROOT_APP` slot. Start traces go to
+`/tmp/bmw_hud_nav_boot.log`. The 2.4.3 gzip road pack and disk size are
+unchanged.
 
 Custom iDrive 7 HUD navigation. The default **Vector 3D** mode redraws the
 roads in front of the car as a real 3D vector mesh (thin grey net, glowing
@@ -62,7 +70,7 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.3.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.4.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)

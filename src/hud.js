@@ -224,7 +224,8 @@ HudController.prototype.start = function () {
     this._timer = setInterval(function () {
         try { self._tick(); } catch (e) { self._warn('tick: ' + (e && e.message || e)); }
     }, TICK_MS);
-    if (this._timer.unref) this._timer.unref();
+    /* Keep this timer referenced so the process cannot exit while the HUD
+     * is enabled, even if the phone HTTP server is unref'd. */
     this._tick();
 };
 

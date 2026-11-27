@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.4 — 2026-11-28
+
+- Fixed the head-unit start path that made a tap on the HUD Nav tile do
+  nothing (no `oap_12231` process). `initialized()` is now always called,
+  even when RHMI binding or entry-point registration fails, so
+  OAPController no longer kills the process before the settings page can
+  open. `new HudController(...)` and HUD start are wrapped in `try/catch`
+  and run only *after* `registerActive()` + `initialized()`, matching
+  `robertn_waze_cluster`.
+- Fixed `applicationStackChanged`: the HMI delivers the stack as an
+  object keyed by `ROOT_APP`, not as an array. The old array walk missed
+  the slot and could hide the page immediately after a tile click. Also
+  handles `restoreHmi` like the reference apps.
+- The HUD and UI timers are no longer `unref()`'d, so Node cannot exit
+  because every handle was unref'd before the SDK sockets were up. The
+  phone HTTP server may still unref.
+- Start steps and exceptions are appended to `/tmp/bmw_hud_nav_boot.log`
+  (last 80 lines, all writes in try/catch). Map pack, shrinkwrap and
+  disk-quota size from 2.4.3 are unchanged.
+
+
 ## 2.4.3 — 2026-11-28
 
 - Fixed `E_APP_MANAGER_MAX_DISK_USAGE_EXCEEDED` on the head unit. The

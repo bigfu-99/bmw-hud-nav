@@ -14,7 +14,8 @@ var cp = require('child_process');
 var os = require('os');
 
 var ROOT = path.join(__dirname, '..');
-var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@2.4.3.tgz');
+var VERSION = '2.4.4';
+var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@' + VERSION + '.tgz');
 var SKIP_DATA = {
     _fetch_cache: true,
     '.git': true,
@@ -196,7 +197,7 @@ function validateAfterBuild(srcTgz) {
         if (pkg.name !== mgu.id || pkg.version !== mgu.version) {
             throw new Error('mgu-app.json / package.json version mismatch');
         }
-        if (pkg.version !== '2.4.3') throw new Error('expected version 2.4.2, got ' + pkg.version);
+        if (pkg.version !== VERSION) throw new Error('expected version ' + VERSION + ', got ' + pkg.version);
         var wrap = JSON.parse(fs.readFileSync(path.join(tmp, mgu.tree, 'npm-shrinkwrap.json'), 'utf8'));
         if (wrap.lockfileVersion !== 1) throw new Error('shrinkwrap lockfileVersion');
         if (!wrap.dependencies || Object.keys(wrap.dependencies).length !== 0) {
@@ -232,7 +233,7 @@ function validateAfterBuild(srcTgz) {
         mkdirp(path.join(work, 'javascript'));
         fs.writeFileSync(path.join(work, 'javascript', 'app.js'), 'module.exports = {};\n');
         fs.writeFileSync(path.join(work, 'javascript', 'runner.js'), 'require("./app.js");\n');
-        fs.writeFileSync(path.join(work, 'javascript', 'build.json'), '{"name":"bmw_hud_nav","version":"2.4.3"}\n');
+        fs.writeFileSync(path.join(work, 'javascript', 'build.json'), '{"name":"bmw_hud_nav","version":"' + VERSION + '"}\n');
         pkg.files.forEach(function (entry) {
             var full = path.join(work, entry);
             if (!fs.existsSync(full)) {
@@ -242,7 +243,7 @@ function validateAfterBuild(srcTgz) {
         var officialPack = '/tmp/mgu-store-docs/oap_pack.js';
         if (fs.existsSync(officialPack)) {
             var pack = require(officialPack).pack;
-            var built = path.join(tmp, 'bmw_hud_nav@2.4.2.built.tgz');
+            var built = path.join(tmp, 'bmw_hud_nav@' + VERSION + '.built.tgz');
             var packed = pack(work, built);
             if (packed.indexOf('npm-shrinkwrap.json') < 0) {
                 throw new Error('official oap_pack omitted npm-shrinkwrap.json');
