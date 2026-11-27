@@ -1,0 +1,45 @@
+{
+  "name": "bmw_hud_nav",
+  "version": "2.4.1",
+  "description": "iDrive 7 HUD navigation: Vector 3D real-road mesh with a glowing green route, plus schematic and arrow-only modes. Native car GPS by default (Auto: car then phone), Zhejiang offline roads, CarPlay green-line inference.",
+  "private": false,
+  "main": "javascript/runner.js",
+  "oapAppSettings": {
+    "maxDiskUsage": 52428800,
+    "cpuLimit": 40,
+    "memoryThresholdKB": 153600,
+    "priority": "PRIO_MEDIUM",
+    "visibility": "FOREGROUND",
+    "latencyClass": "FOREGROUND",
+    "loggingId": "BHN1",
+    "userLoginRequired": false,
+    "backgroundPriority": 150,
+    "someipManifest": "manifest.json"
+  },
+  "files": [
+    "config",
+    "rhmiData",
+    "package.json",
+    "permissions.json",
+    "javascript",
+    "manifest.json",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "oap-sdk": "24.10.2"
+  },
+  "engines": {
+    "node": ">=8.7.0"
+  },
+  "keywords": [
+    "node",
+    "BMW",
+    "Online",
+    "ConnectedDrive",
+    "HUD"
+  ],
+  "author": "bmw-hud-nav",
+  "license": "MIT",
+  "mguLocalOnly": true
+}

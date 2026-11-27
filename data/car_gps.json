@@ -1,0 +1,17 @@
+{
+  "interfaceName": "de.bmw.infotainment.navigation.positioning.Positioning",
+  "instance": "Main_Instance",
+  "field": "currentLocation",
+  "backupField": "rawPositionData",
+  "serviceId": 64268,
+  "crs": "WGS-84",
+  "stalePrimaryMs": 2000,
+  "members": {
+    "lat": "latitude",
+    "lon": "longitude",
+    "heading": "heading",
+    "valid": "coordinatesValid",
+    "fixType": "fixType",
+    "status": "status"
+  }
+}

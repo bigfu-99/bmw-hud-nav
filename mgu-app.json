@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "bmw_hud_nav",
+  "version": "2.4.1",
+  "tree": "package",
+  "modules": [
+    "src/hud_nav_app.js",
+    "src/hud.js",
+    "src/render.js",
+    "src/font_atlas.js",
+    "src/vector_mesh.js",
+    "src/road_store.js",
+    "src/location.js",
+    "src/phone_bridge.js",
+    "src/car_gps_stub.js",
+    "src/coords.js",
+    "src/schematic.js",
+    "src/follow_cam.js",
+    "src/route_infer.js",
+    "src/demo_world.js",
+    "src/guidance.js",
+    "src/signals.js",
+    "src/settings.js",
+    "src/nav.js",
+    "src/cluster_render_client.js"
+  ],
+  "sdk": [
+    "oap-sdk/src/core/OnlineApp.js",
+    "oap-sdk/src/logging/logging",
+    "oap-sdk/src/someip/someipBuilders"
+  ]
+}

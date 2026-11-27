@@ -1,0 +1,21 @@
+bmw_hud_nav includes third-party files:
+
+- src/cluster_render_client.js
+  Mozilla Public License 2.0
+  Copyright (C) 2026 Robert Nisipeanu
+  From https://github.com/robertnisipeanu/idrive-apps
+  (native/cluster-render/js/cluster_render_client.js)
+
+- src/nav.js
+  MIT License
+  Ported from cauliflowermossgrape/idrive7-apps Redline (apps/redline/nav.js)
+  and used by bimmer-lab/apps (shared/nav.js). The decoder is kept as a
+  self-contained module; this app does not copy HUD Widgets' drawing code.
+
+The rest of this project is MIT-licensed (see LICENSE).
+
+waze-hud-style/ (optional companion, not shipped in the mgu-store tarball)
+------------------------------------------------------------------------
+C++ HUD stylizer intended to be patched into robertnisipeanu/idrive-apps
+native/waze-on-cluster. That component is GPL-3.0-or-later, so the
+stylizer sources and patches are also GPL-3.0-or-later.

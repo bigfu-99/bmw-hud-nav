@@ -1,0 +1,171 @@
+# Changelog
+
+## 2.4.1 — 2026-11-28
+
+- Expanded the offline GCJ-02 road pack to the whole of Jiaxing and
+  Hangzhou (no coverage gaps across Pinghu, Jiashan, Haiyan, Haining,
+  Tongxiang, Xiaoshan, Yuhang, Linping, Qiantang, Fuyang and Lin'an)
+  plus a province-wide motorway / trunk / primary / secondary net so
+  trips onward to Ningbo, Shaoxing, Huzhou, Jinhua, Taizhou or Wenzhou
+  still have a grey net. Urban cores keep residential streets; rural
+  parts of the two prefectures keep tertiary and above.
+- Tiles remain lazy-loaded (LRU cap 20). Native car GPS, Auto location
+  and CarPlay green-line inference from 2.4.0 are unchanged.
+
+
+## 2.4.0 — 2026-11-28
+
+- Native iDrive 7 GPS: subscribe to
+  `de.bmw.infotainment.navigation.positioning.Positioning` / `Main_Instance`
+  with the same `signals.watch` + `subscribe` / `getValue` path as
+  GuidanceEventList. Primary field is `currentLocation` (WGS-84 Double
+  lat/lon + heading + `coordinatesValid`); `rawPositionData` takes over
+  automatically when the primary is invalid or stale. Flat and nested
+  (`position` / `coordinate`) layouts are both accepted. Out-of-range,
+  `(0,0)` and `coordinatesValid === false` frames are dropped. Heading
+  is wrapped to `[0, 360)`. Speed is taken from the frame when present,
+  otherwise estimated from successive positions.
+- Default location is **Auto (Car GPS → Phone)**. A live native fix is
+  preferred; a phone POST to `/api/pose` fills in when the car has no
+  signal. Settings can still pin Car GPS or Phone. `/api/status` reports
+  `carGps.source`, `rawLat`, `rawLon`, `heading`, `lastUpdateMs`, `error`.
+- `package/manifest.json` now declares the Positioning attributes so the
+  head unit grants the subscription.
+- Zhejiang offline tiles, Demo world and CarPlay green-line inference
+  from 2.3.1 are unchanged.
+
+
+## 2.3.1 — 2026-11-28
+
+- Offline Zhejiang road pack (GCJ-02) covering Pinghu, Hangzhou core +
+  Binjiang / Xiaoshan / Yuhang, Fuyang, and the motorway / trunk / primary
+  corridor between them. Roads are sharded into 0.05° tiles and loaded on
+  demand (`src/road_store.js`), with a small LRU so the head unit does not
+  read every `data/roads/*.json` into memory at startup. `demo.json` is
+  still loaded in full for Demo mode.
+- When CarPlay 高德 is guiding and no fresh manual `/api/route` has been
+  posted, `src/route_infer.js` snaps the car onto the local net, walks
+  ahead by the remaining distance, and picks the exit that best matches
+  the turn type (and street name when present). Ambiguous or unmapped
+  junctions fail safe: grey net + arrow only, never a guessed green line
+  through a block.
+- Desktop rebuild: `tools/build_zj_roads.js` (Overpass) or
+  `tools/pack_zj_from_pbf.py` from a Zhejiang OSM extract.
+
+## 2.3.0 — 2026-11-28
+
+- Diagnosed the "stuttering on turns" as a heading staircase: the path
+  sampler and snap-to-route used each polyline segment's raw tangent, so
+  heading jumped a few degrees at every vertex, and the preview rebuilt
+  the whole world from that heading every frame.
+- Metro-map / schematic beautification (`src/schematic.js`): Douglas-Peucker
+  simplify + circular fillets + even resampling, endpoints locked so
+  topology (forks, flyovers, roundabout exits) stays exact. Applied to
+  the demo path, stored roads, posted routes and the mesh builder (in
+  place of Catmull-Rom, which would have warped the fillets).
+- Look-ahead critically-damped heading spring (`src/follow_cam.js`,
+  ωn ≈ 5.2, look-ahead 34 m, max 80°/s). Camera / world yaw eases toward
+  a point ahead of the car. Mesh rebuilds only when the pose leaves a
+  buffer and at most once a second; between rebuilds the six world parts
+  follow at 20 Hz from a stable origin.
+- Demo motion interpolates between path samples instead of floor-indexing.
+  Offline windshield previews use additive mixing (`glass + hud.rgb * α`)
+  so the black badge scrim is optically transparent, as on the real HUD.
+
+## 2.2.1 — 2026-11-27
+
+- Font atlas samples are clamped to each glyph box, so bilinear scaling
+  can no longer pick up a 1 px hairline from the next character (visible
+  on the right of `m` in 2.2.0).
+- The roundabout icon now has a short entry stem at the bottom, a 35%
+  grey full ring, a white highlight on the travelled arc, and a rounded
+  exit arrow that follows `exitAngle` (degrees from 12 o'clock, negative
+  to the left). The demo circus uses `-60` so the arrow points to
+  10 o'clock, matching the 3D green exit.
+- A soft black pill/radial scrim sits behind the turn icon and distance
+  on the overlay. On the real HUD black is optically transparent, so this
+  knocks out the mesh behind the badge without leaving a black plate.
+
+## 2.2.0 — 2026-11-27
+
+- Steeper oblique camera (pitch about −26°, chevron at ~23% up from the
+  bottom of the viewport) so interchanges, S-bends and the roundabout stay
+  readable, with a fading grey tail under the marker.
+- Screen-space minimum widths (green ≥ 1.8 px, grey ≥ 1.1 px) plus a soft
+  top / radial / right / bottom fade, so distant lines dissolve to black
+  instead of breaking into dotted fragments. The right fade keeps the net
+  out from behind the arrow and distance.
+- Near-end green is 1.5× thicker, with a solid mint core (`#42E890`) and a
+  tight glow, plus a 2–3 px black casing on the route and elevated roads.
+  Roundabout arms now stop at the ring instead of crossing the interior, and the demo route uses tangent entry/exit flares so the green joins the circus without a 90-degree corner.
+  The onboard fragment shader uses a softer `v_edge` falloff; offline
+  previews are 2× supersampled.
+- Chevron is slightly taller (about 1.35:1, concave base, 1.5 px black
+  outline) and leaves the green along the spline tangent.
+- Distance typography is a pre-rendered Inter SemiBold atlas (`0-9 . m k`)
+  so the head unit needs no font files. Distances read `120m` / `1.2km`
+  (unit at ~68% size, same baseline) with the turn icon to the left.
+  Unused fork / highway arrows sit at 35% opacity.
+- Ordinary roads are a cooler mid-grey (about 58–65% luminance) so cruise
+  horizontals stay visible on a dark windshield.
+- Demo world: east–west motorways are clipped at the circus, and the
+  S-curve scene has extra frontage, laterals and a collector.
+
+## 2.1.0 — 2026-11-27
+
+- Visual polish for Vector 3D: centripetal Catmull-Rom smoothing on every
+  road and the green route, so S-bends, flyovers and roundabout entries no
+  longer show hard corners.
+- Strict draw order with a dark outline on elevated roads and a black
+  underlay under the mint-green core (`#4DF5A5` with a restrained `#1ED682`
+  glow). Duplicate / opposite-direction centreline copies are dropped, and
+  grey segments that run along the route are masked so the green sits in a
+  clean corridor.
+- The chevron is a concave-base white nav arrow with a black outline. When
+  a route is present the pose is snapped to the centreline, the green starts
+  under the marker, and a short fading grey tail is all that remains behind
+  the car. Between 1 Hz mesh rebuilds the world parts are transformed at
+  20 Hz so the marker stays locked and the camera no longer drags.
+- Location smoothing tau is shorter (0.065 s, 0.045 s in Demo). The chase
+  camera is a little longer and slightly right of the car so the net has
+  room on the left and the arrow stack has air on the right.
+
+## 2.0.0 — 2026-11-27
+
+- **Vector 3D** is the default render mode: real road geometry is rebuilt as
+  a cluster-render `mesh` (GLSL ES 1.00, 1 Hz geometry, 20 Hz camera) with a
+  thin grey net, a glowing green route and a white car chevron. The right
+  side still draws the turn arrow and distance on the same HUD target.
+- Pluggable location: **Phone (port 18777)** is the default. A phone on the
+  car Wi-Fi opens `http://172.16.222.97:18777` (or the head unit's own
+  address) to stream Geolocation / compass, or an iOS Shortcut POSTs
+  `/api/pose` and `/api/route`. Coordinates are converted to GCJ-02.
+- **Car GPS** is reserved: fill `data/car_gps.json` after scanning
+  `/etc/oap/someip/someip-interfaces.json`, then switch the location source.
+- Offline road grid in `data/roads/` (0.01° cells). A built-in interchange +
+  S-curve + roundabout demo world ships for Demo mode. `tools/fetch_osm_roads.js`
+  pulls a city from the OSM Overpass API and packs GCJ-02 tiles.
+- Schematic and Arrow-only modes from 1.x remain, switchable from the
+  center-display settings page.
+
+## 1.1.0 — 2026-11-27
+
+- New **Arrow only (live map)** mode: draws just the turn arrow and remaining
+  distance on the right of the HUD (`160×170`, default `x: 540, y: 120`),
+  leaving the left side free for a real-map video layer from Maps on cluster
+  / `waze-on-cluster`.
+- Schematic mode is unchanged (self-drawn green route + arrow). The two
+  modes remember their own X/Y positions and can be switched from the
+  center-display settings page.
+- cluster-render layer class is now a valid stack class (`overlay`, `z: 20`,
+  `exclusive: false`) so the overlay composites on top of a live map instead
+  of fighting it. Transparent pixels use alpha 0, not opaque black.
+- Companion YUV stylizer patch for `waze-on-cluster` lives in
+  `waze-hud-style/` (day/night keying, chrome crop, glowing green route).
+  It is not inside this tarball; build it separately against idrive-apps.
+
+## 1.0.0 — 2026-11-27
+
+- First release: self-drawn HUD navigation schematic for iDrive 7.
+- Reads CarPlay / projected guidance through GuidanceEventList.queryContent.
+- Center-screen settings: enable, demo, calibration frame, position, scale, contend.
