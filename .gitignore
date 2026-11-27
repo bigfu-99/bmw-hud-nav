@@ -24,3 +24,4 @@ waze-hud-style.tgz
 *.swp
 .idea/
 .vscode/
+package/data/

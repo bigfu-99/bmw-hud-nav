@@ -1,15 +1,26 @@
 'use strict';
 /**
  * Pack a mgu-store source package: mgu-app.json at the archive root,
- * plus package/, src/, README, LICENSE, NOTICE, icon, preview.
- * ustar, owner 0:0, no macOS junk, gzip.
+ * src/ modules, and the staged tree under package/ (including
+ * package/data, package/npm-shrinkwrap.json). README/LICENSE/icon at
+ * the root are extras the linker ignores. After packing, the tree is
+ * copied and a dummy javascript/ is added to confirm official
+ * oap_pack.pack() (files[] expansion, flat OAP tgz) would succeed.
  */
 var fs = require('fs');
 var path = require('path');
 var zlib = require('zlib');
+var cp = require('child_process');
+var os = require('os');
 
 var ROOT = path.join(__dirname, '..');
-var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@2.4.1.tgz');
+var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@2.4.2.tgz');
+var SKIP_DATA = {
+    _fetch_cache: true,
+    '.git': true,
+    '.DS_Store': true,
+    'someip_gnss_extract.txt': true
+};
 
 var INCLUDE = [
     'mgu-app.json',
@@ -21,9 +32,15 @@ var INCLUDE = [
     'preview_vector3d.png',
     'preview_vector3d_v23.png',
     'package',
-    'src',
-    'data',
+    'src'
 ];
+
+function skipName(name) {
+    if (name === '.DS_Store' || name.indexOf('._') === 0) return true;
+    if (SKIP_DATA[name]) return true;
+    if (name.indexOf('.osm.pbf') >= 0) return true;
+    return false;
+}
 
 function walk(rel) {
     var full = path.join(ROOT, rel);
@@ -31,13 +48,64 @@ function walk(rel) {
     if (st.isFile()) return [rel];
     var out = [];
     fs.readdirSync(full).sort().forEach(function (name) {
-        if (name === '.DS_Store' || name.indexOf('._') === 0) return;
-        if (name === '_fetch_cache' || name === '.git') return;
-        if (name === 'someip_gnss_extract.txt') return;
-        if (name.indexOf('.osm.pbf') >= 0) return;
+        if (skipName(name)) return;
         out = out.concat(walk(path.join(rel, name)));
     });
     return out;
+}
+
+function rmrf(p) {
+    if (!fs.existsSync(p)) return;
+    var st = fs.lstatSync(p);
+    if (st.isDirectory()) {
+        fs.readdirSync(p).forEach(function (n) { rmrf(path.join(p, n)); });
+        fs.rmdirSync(p);
+    } else {
+        fs.unlinkSync(p);
+    }
+}
+
+function mkdirp(d) {
+    if (fs.existsSync(d)) return;
+    mkdirp(path.dirname(d));
+    fs.mkdirSync(d);
+}
+
+function copyFile(src, dest) {
+    mkdirp(path.dirname(dest));
+    fs.writeFileSync(dest, fs.readFileSync(src));
+}
+
+function syncDir(fromRel, toRel) {
+    var from = path.join(ROOT, fromRel);
+    if (!fs.existsSync(from)) return;
+    function walkCopy(rel) {
+        var src = path.join(from, rel);
+        var st = fs.lstatSync(src);
+        var name = path.basename(rel || from);
+        if (skipName(name)) return;
+        if (st.isDirectory()) {
+            fs.readdirSync(src).sort().forEach(function (n) {
+                walkCopy(rel ? path.join(rel, n) : n);
+            });
+            return;
+        }
+        if (st.isSymbolicLink()) {
+            throw new Error('symlink not allowed in package tree: ' + fromRel + '/' + rel);
+        }
+        copyFile(src, path.join(ROOT, toRel, rel));
+    }
+    walkCopy('');
+}
+
+function syncPackageData() {
+    var dest = path.join(ROOT, 'package', 'data');
+    rmrf(dest);
+    syncDir('data', path.join('package', 'data'));
+    var index = path.join(dest, 'roads', 'index.json');
+    if (!fs.existsSync(index)) {
+        throw new Error('package/data/roads/index.json missing after sync');
+    }
 }
 
 function ustar(name, data, mtime) {
@@ -45,17 +113,17 @@ function ustar(name, data, mtime) {
     var nam = name;
     if (nam.length > 100) throw new Error('name too long: ' + nam);
     buf.write(nam, 0, 'utf8');
-    buf.write('0000644\0', 100, 'ascii'); // mode
-    buf.write('0000000\0', 108, 'ascii'); // uid
-    buf.write('0000000\0', 116, 'ascii'); // gid
+    buf.write('0000644\0', 100, 'ascii');
+    buf.write('0000000\0', 108, 'ascii');
+    buf.write('0000000\0', 116, 'ascii');
     var size = data.length.toString(8);
     while (size.length < 11) size = '0' + size;
     buf.write(size + '\0', 124, 'ascii');
     var mt = mtime.toString(8);
     while (mt.length < 11) mt = '0' + mt;
     buf.write(mt + '\0', 136, 'ascii');
-    buf.write('        ', 148, 'ascii'); // chksum placeholder
-    buf.write('0', 156, 'ascii'); // typefile
+    buf.write('        ', 148, 'ascii');
+    buf.write('0', 156, 'ascii');
     buf.write('ustar\0', 257, 'ascii');
     buf.write('00', 263, 'ascii');
     var sum = 0;
@@ -68,29 +136,136 @@ function ustar(name, data, mtime) {
     return Buffer.concat([buf, data, Buffer.alloc(pad)]);
 }
 
+function validateSourceList(files) {
+    var need = [
+        'mgu-app.json',
+        'package/package.json',
+        'package/npm-shrinkwrap.json',
+        'package/data/roads/index.json',
+        'package/data/car_gps.json',
+        'src/hud_nav_app.js'
+    ];
+    need.forEach(function (n) {
+        if (files.indexOf(n) < 0) throw new Error('source tgz missing ' + n);
+    });
+    files.forEach(function (n) {
+        if (n === 'data' || n.indexOf('data/') === 0) {
+            throw new Error('root-level data/ must not be packed; use package/data/: ' + n);
+        }
+        if (n.indexOf('someip_gnss_extract') >= 0 || n.indexOf('.osm.pbf') >= 0) {
+            throw new Error('secret/cache file packed: ' + n);
+        }
+    });
+}
+
+function validateAfterBuild(srcTgz) {
+    var tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hud-pack-'));
+    try {
+        cp.execFileSync('tar', ['-xzf', srcTgz, '-C', tmp]);
+        var mgu = JSON.parse(fs.readFileSync(path.join(tmp, 'mgu-app.json'), 'utf8'));
+        var pkg = JSON.parse(fs.readFileSync(path.join(tmp, mgu.tree, 'package.json'), 'utf8'));
+        if (pkg.name !== mgu.id || pkg.version !== mgu.version) {
+            throw new Error('mgu-app.json / package.json version mismatch');
+        }
+        if (pkg.version !== '2.4.2') throw new Error('expected version 2.4.2, got ' + pkg.version);
+        var wrap = JSON.parse(fs.readFileSync(path.join(tmp, mgu.tree, 'npm-shrinkwrap.json'), 'utf8'));
+        if (wrap.lockfileVersion !== 1) throw new Error('shrinkwrap lockfileVersion');
+        if (!wrap.dependencies || Object.keys(wrap.dependencies).length !== 0) {
+            throw new Error('shrinkwrap must have empty dependencies, like official apps');
+        }
+        if (pkg.files.indexOf('npm-shrinkwrap.json') < 0) {
+            throw new Error('files[] must list npm-shrinkwrap.json');
+        }
+        if (pkg.files.indexOf('data') < 0) {
+            throw new Error('files[] must list data');
+        }
+        var work = path.join(tmp, 'built-tree');
+        mkdirp(work);
+        // copy tree as oap_link.build() does
+        function copyTree(from, to) {
+            function walkRel(rel) {
+                var src = path.join(from, rel);
+                var st = fs.statSync(src);
+                if (st.isDirectory()) {
+                    fs.readdirSync(src).forEach(function (n) {
+                        if (n === '.DS_Store' || n.indexOf('._') === 0) return;
+                        walkRel(rel ? path.join(rel, n) : n);
+                    });
+                    return;
+                }
+                var dest = path.join(to, rel);
+                mkdirp(path.dirname(dest));
+                fs.writeFileSync(dest, fs.readFileSync(src));
+            }
+            walkRel('');
+        }
+        copyTree(path.join(tmp, mgu.tree), work);
+        mkdirp(path.join(work, 'javascript'));
+        fs.writeFileSync(path.join(work, 'javascript', 'app.js'), 'module.exports = {};\n');
+        fs.writeFileSync(path.join(work, 'javascript', 'runner.js'), 'require("./app.js");\n');
+        fs.writeFileSync(path.join(work, 'javascript', 'build.json'), '{"name":"bmw_hud_nav","version":"2.4.2"}\n');
+        pkg.files.forEach(function (entry) {
+            var full = path.join(work, entry);
+            if (!fs.existsSync(full)) {
+                throw new Error('after simulated oap_link.build, files[] entry missing: ' + entry);
+            }
+        });
+        var officialPack = '/tmp/mgu-store-docs/oap_pack.js';
+        if (fs.existsSync(officialPack)) {
+            var pack = require(officialPack).pack;
+            var built = path.join(tmp, 'bmw_hud_nav@2.4.2.built.tgz');
+            var packed = pack(work, built);
+            if (packed.indexOf('npm-shrinkwrap.json') < 0) {
+                throw new Error('official oap_pack omitted npm-shrinkwrap.json');
+            }
+            if (packed.indexOf('data/roads/index.json') < 0) {
+                throw new Error('official oap_pack omitted data/roads/index.json');
+            }
+            if (packed.indexOf('javascript/app.js') < 0) {
+                throw new Error('official oap_pack omitted javascript/app.js');
+            }
+            if (packed.some(function (n) { return n === 'package' || n.indexOf('package/') === 0; })) {
+                throw new Error('built OAP tgz must be flat, no package/ prefix');
+            }
+            var listing = cp.execFileSync('tar', ['-tzf', built], { encoding: 'utf8' }).trim().split('\n');
+            if (listing.indexOf('package.json') < 0) {
+                throw new Error('built tgz has no root package.json');
+            }
+            console.log('official oap_pack simulation ok: ' + packed.length + ' files, shrinkwrap + data + javascript present, flat layout');
+        } else {
+            console.log('official oap_pack.js not found, skipped pack() simulation (files[] still checked)');
+        }
+    } finally {
+        rmrf(tmp);
+    }
+}
+
 function main() {
+    syncPackageData();
     var files = [];
     INCLUDE.forEach(function (rel) {
         if (!fs.existsSync(path.join(ROOT, rel))) return;
         files = files.concat(walk(rel));
     });
     files.sort();
-    var mtime = Math.floor(Date.UTC(2026, 10, 28) / 1000); // 2026-11-27
+    validateSourceList(files);
+    var mtime = Math.floor(Date.UTC(2026, 10, 28) / 1000); // 2026-11-28
     var parts = [];
     files.forEach(function (rel) {
         var data = fs.readFileSync(path.join(ROOT, rel));
-        // tar members should use forward slashes
         parts.push(ustar(rel.split(path.sep).join('/'), data, mtime));
     });
-    parts.push(Buffer.alloc(1024)); // two zero blocks
+    parts.push(Buffer.alloc(1024));
     var tar = Buffer.concat(parts);
     var gz = zlib.gzipSync(tar, { level: 9 });
-    // force gzip OS byte to Unix (3) and zero mtime for a stabler artifact
     gz[4] = 0; gz[5] = 0; gz[6] = 0; gz[7] = 0;
     gz[9] = 3;
     fs.mkdirSync(path.dirname(OUT), { recursive: true });
     fs.writeFileSync(OUT, gz);
     console.log('packed ' + files.length + ' files -> ' + OUT + ' (' + gz.length + ' bytes)');
+    validateAfterBuild(OUT);
+    // do not leave a 39 MB duplicate of the tiles in the source tree
+    rmrf(path.join(ROOT, 'package', 'data'));
 }
 
 main();

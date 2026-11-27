@@ -1,10 +1,16 @@
-# bmw_hud_nav 2.4.1
+# bmw_hud_nav 2.4.2
 
 Custom iDrive 7 HUD navigation. The default **Vector 3D** mode redraws the
 roads in front of the car as a real 3D vector mesh (thin grey net, glowing
 green route, white chevron) and stacks the turn arrow + remaining distance
 on the right. It is built for CarPlay + 高德: 高德 keeps speaking the
 turns, while the head unit draws the map from real coordinates.
+
+v2.4.2 is the installable store package. It keeps the 2.4.1 Zhejiang
+road pack and native car GPS, and fixes the head-unit installer crash
+(`NpmPackageManager` ENOENT) by shipping an official-style empty
+`npm-shrinkwrap.json` and placing the road tiles inside the staged
+`package/data/` tree so they survive `oap_link.build()`.
 
 v2.4.0 reads the car's own GPS from the native SOME/IP interface
 `de.bmw.infotainment.navigation.positioning.Positioning` (`currentLocation`,
@@ -51,23 +57,12 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package, installed from [mgu-store](https://github.com/robertnisipeanu/mgu-store)
-
-### Install from the Store (recommended)
-
-The public source is [`bigfu-99/bmw-hud-nav`](https://github.com/bigfu-99/bmw-hud-nav),
-channel **Releases** (a `catalog` release plus `bmw_hud_nav@2.4.1.tgz`).
-
-1. On the head unit open **mgu-store** → **Settings** (or Sources) → **Add source**.
-2. Choose a **GitHub** source and enter `bigfu-99/bmw-hud-nav`. Pick **Releases**.
-3. Back in the app list, install **HUD Nav** 2.4.1.
-
-The same `.tgz` can also be installed from a USB `mgu-repo` folder or
-`deploy/hu install --artifact bmw_hud_nav@2.4.1.tgz`.
+- This package: `bmw_hud_nav@2.4.2.tgz`, installed from a USB stick or
+  `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)
 
-1. Open **HUD Nav** on the center display.
+1. Install the package, open **HUD Nav** on the center display.
 2. Confirm **Render: Vector 3D** and **Location: Auto (Car GPS → Phone)**. Enable HUD.
 3. Turn on **Demo mode** once to check the picture on the windshield (built-in
    interchange / S-curve / roundabout). Move X/Y and scale if needed, then

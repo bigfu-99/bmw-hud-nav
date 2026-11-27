@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.2 — 2026-11-28
+
+- Fixed head-unit install: `NpmPackageManager::installDependencies` failed
+  with `ENOENT` in `source_tmp` because the 2.4.1 source package was missing
+  `npm-shrinkwrap.json`. After `oap_link.build()` the app manager saw
+  `dependencies: { "oap-sdk": "24.10.2" }` with no lockfile and no
+  `node_modules/oap-sdk`, then crashed reading a missing package.json.
+  The package now ships the same empty shrinkwrap official mgu-store apps
+  use (`lockfileVersion: 1`, `dependencies: {}`) and lists it in `files[]`,
+  so npm does not try to fetch oap-sdk.
+- The Zhejiang road tiles and `car_gps.json` now live inside the staged
+  tree (`package/data/`) and are listed in `files[]`. `oap_link.build()`
+  only copies the tree folder into the installed app, so a root-level
+  `data/` in 2.4.1 would have been dropped after a successful install.
+- Map coverage, native car GPS, Auto location and CarPlay green-line
+  inference are unchanged from 2.4.1.
+
+
+
 ## 2.4.1 — 2026-11-28
 
 - Expanded the offline GCJ-02 road pack to the whole of Jiaxing and
