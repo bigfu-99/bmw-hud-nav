@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "bmw_hud_nav",
-  "version": "2.4.5",
+  "version": "2.4.6",
   "tree": "package",
   "modules": [
     "src/hud_nav_app.js",
@@ -14,6 +14,7 @@
     "src/phone_bridge.js",
     "src/car_gps_stub.js",
     "src/coords.js",
+    "src/app_paths.js",
     "src/schematic.js",
     "src/follow_cam.js",
     "src/route_infer.js",

@@ -124,7 +124,7 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var ver = (this._packageJson && this._packageJson.version) || '2.4.5';
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.6';
         try {
             var loaded = settings.load(this);
             this._values = loaded.values;
@@ -230,6 +230,18 @@ class HudNavApp extends OnlineApp {
                 signals: sigs,
             });
             boot('HudController constructed');
+            try {
+                var snap = this._hud.status && this._hud.status();
+                var tiles = snap && snap.roadTiles || {};
+                var cg = snap && snap.carGps || {};
+                boot('roads dir=' + (tiles.loadedDir || 'NONE') +
+                    ' indexed=' + (tiles.indexedRoads || 0) +
+                    ' err=' + (tiles.loadError || '') +
+                    ' carGps configured=' + !!cg.configured +
+                    ' file=' + (cg.configFile || ''));
+            } catch (eSnap) {
+                boot('status snapshot failed: ' + (eSnap && eSnap.message || eSnap));
+            }
         } catch (e) {
             logger.error('HudController construct failed: ' + (e && e.message || e));
             boot('HudController construct failed: ' + (e && e.message || e));
@@ -464,95 +476,122 @@ class HudNavApp extends OnlineApp {
         if (!this._state || this._shutdownPromise) return;
         try {
             var v = this._values;
-            this._write(HEAD_HUD, 'HUD');
-            this._write(ENABLE_NAME, 'Enable HUD');
-            this._write(DEMO_NAME, 'Demo mode');
-            this._write(CAL_NAME, 'Show calibration frame');
-            this._write(CONTEND_NAME, 'Keep over BMW pop-ups');
-            this._write(MODE_NAME, 'Render: ' + settings.modeLabel(v.mode));
-            this._write(LOC_NAME, 'Location: ' + settings.locLabel(v.locSource, v.phonePort));
+            this._write(TITLE_NAME, 'HUD 导航');
+            this._write(HEAD_HUD, '抬头显示');
+            this._write(ENABLE_NAME, '开关：' + (v.enabled ? '已开启' : '已关闭'));
+            this._write(DEMO_NAME, '演示模式：' + (v.demo ? '开' : '关') + '（无定位时预览路网）');
+            this._write(CAL_NAME, '显示校准框：' + (v.calibrate ? '开' : '关'));
+            this._write(CONTEND_NAME, '被原厂弹窗盖住时继续显示：' + (v.contend ? '开' : '关'));
+            this._write(MODE_NAME, '显示模式：' + settings.modeLabel(v.mode));
+            this._write(LOC_NAME, '定位来源：' + settings.locLabel(v.locSource, v.phonePort));
             this._setSelected(ENABLE_NAME, !!v.enabled);
             this._setSelected(DEMO_NAME, !!v.demo);
             this._setSelected(CAL_NAME, !!v.calibrate);
             this._setSelected(CONTEND_NAME, !!v.contend);
 
-            this._write(HEAD_POS, 'Position');
+            this._write(HEAD_POS, '画面位置');
             var size = settings.layerSize(v);
-            this._write(POS_NAME, 'X ' + size.x + '  Y ' + size.y + '  scale ' + v.scale.toFixed(2) +
-                '  (' + size.w + 'x' + size.h + ')');
-            this._write(LEFT_NAME, 'Move left');
-            this._write(RIGHT_NAME, 'Move right');
-            this._write(UP_NAME, 'Move up');
-            this._write(DOWN_NAME, 'Move down');
-            this._write(CENTRE_NAME, 'Reset position');
-            this._write(SCALE_DOWN, 'Scale down');
-            this._write(SCALE_UP, 'Scale up');
+            this._write(POS_NAME, 'X ' + size.x + '  Y ' + size.y + '  缩放 ' + v.scale.toFixed(2) +
+                '  (' + size.w + '×' + size.h + ')');
+            this._write(LEFT_NAME, '向左移');
+            this._write(RIGHT_NAME, '向右移');
+            this._write(UP_NAME, '向上移');
+            this._write(DOWN_NAME, '向下移');
+            this._write(CENTRE_NAME, '复位位置');
+            this._write(SCALE_DOWN, '缩小');
+            this._write(SCALE_UP, '放大');
 
-            this._write(HEAD_STATUS, 'Status');
-            this._write(STATUS_NAME, oneRow(this._statusLine()));
-            this._write(HINT_NAME, oneRow(this._hintLine()));
+            this._write(HEAD_STATUS, '运行状态');
+            this._write(STATUS_NAME, oneRow(this._statusLine(), 110));
+            this._write(HINT_NAME, oneRow(this._hintLine(), 110));
         } catch (e) {
             logger.warn('paint: ' + (e && e.message || e));
         }
     }
 
+    _fmtFix(pose) {
+        if (!pose || pose.lat == null || pose.lon == null) return '';
+        return Number(pose.lat).toFixed(4) + ', ' + Number(pose.lon).toFixed(4);
+    }
+
     _statusLine() {
         var st = this._hud ? this._hud.status() : {};
         var g = st.guidance || {};
+        var tiles = st.roadTiles || {};
+        var cg = st.carGps || {};
         var parts = [];
-        parts.push(st.connected ? 'cluster-render ok' : 'cluster-render waiting');
-        if (g.provider != null && g.provider !== '') parts.push('provider ' + String(g.provider));
-        else parts.push('provider —');
-        parts.push('mode ' + settings.modeLabel(st.mode || 'vector-3d'));
-        parts.push('loc ' + settings.locLabel(st.locSource, this._values && this._values.phonePort));
-        parts.push('roads ' + (st.visibleRoads != null ? st.visibleRoads : (st.roads || 0)));
-        parts.push('route ' + (st.routePoints || 0) + ' pts');
         if (st.pose && st.pose.lat != null) {
-            parts.push((st.stale ? 'stale ' : '') + 'fix ' + Number(st.pose.lat).toFixed(4) + ',' + Number(st.pose.lon).toFixed(4));
+            var srcName = '定位';
+            if (st.locActive === 'car' || (st.pose.source === 'car')) srcName = '车机定位';
+            else if (st.locActive === 'phone' || st.pose.source === 'phone') srcName = '手机定位';
+            else if (st.demo || st.locActive === 'demo') srcName = '演示定位';
+            parts.push(srcName + '：' + (st.stale ? '已过期 ' : '已获取 ') + '(' + this._fmtFix(st.pose) + ')');
+        } else if (cg.configured === false) {
+            parts.push('车机定位：未连接（找不到配置）');
         } else {
-            parts.push('no fix');
+            parts.push('车机定位：等待定位');
         }
-        if (st.demo) {
-            var m = st.maneuver;
-            parts.push('demo ' + (m ? render.formatDistance(m) + ' ' + ((m.dir || m.kind) || '') : '…'));
+        if (tiles.indexedRoads) {
+            parts.push('路网索引：' + tiles.indexedRoads + ' 条');
+        } else if (tiles.loadError) {
+            parts.push('离线路网：未找到');
+        } else {
+            parts.push('路网索引：' + (st.roads || 0) + ' 条');
+        }
+        if (st.pose && st.pose.lat != null) {
+            parts.push('附近道路：' + (st.visibleRoads != null ? st.visibleRoads : 0) + ' 条');
+        } else {
+            parts.push('附近道路：0 条');
+        }
+        if (st.routePoints > 0) parts.push('路线：已匹配 ' + st.routePoints + ' 点');
+        else if (g.routing) parts.push('路线：行驶中，暂无转向');
+        else if (st.demo) parts.push('路线：演示中');
+        else parts.push('路线：未匹配');
+        parts.push('抬头显示：' + (st.connected ? '已连接' : '等待连接'));
+        parts.push('显示模式：' + settings.modeLabel(st.mode || 'vector-3d'));
+        if (st.demo && st.maneuver) {
+            parts.push('演示 ' + (render.formatDistance(st.maneuver) || ''));
         } else if (g.show) {
-            parts.push(g.describe || render.formatDistance(g.show) || 'turn');
-        } else if (g.routing) {
-            parts.push('route, no turn yet');
-        } else {
-            parts.push('no route');
+            parts.push(g.describe || render.formatDistance(g.show) || '转向');
         }
-        if (g.error) parts.push('err ' + String(g.error).slice(0, 40));
+        if (g.error) parts.push('错误 ' + String(g.error).slice(0, 30));
         return parts.join(' · ');
     }
 
     _hintLine() {
         var v = this._values || {};
+        var st = null;
+        try { st = this._hud && this._hud.status(); } catch (e0) { st = null; }
         if (!v.enabled) {
-            return 'HUD is off. Enable HUD, then leave this page — the overlay keeps running.';
+            return '抬头显示已关闭。打开「开关」后离开本页，画面仍会继续显示。';
+        }
+        if (!v.demo && !(st && st.pose && st.pose.lat != null)) {
+            return '还没有定位。地下车库或刚启动时很常见。请打开上面的「演示模式」，抬头显示会立刻画出杭州/嘉兴路网，用来确认渲染正常。把车开到开阔处后会自动用上车机 GPS。';
+        }
+        if (st && st.roadTiles && st.roadTiles.loadError && !(st.roadTiles.indexedRoads)) {
+            return '离线道路数据没有找到，所以抬头显示只有自车标记。请重新从商店更新本应用。';
         }
         if (v.mode === 'vector-3d') {
             var addrs = '';
             try {
-                var st = this._hud && this._hud.status();
                 var list = st && st.phone && st.phone.addresses;
-                if (list && list.length) addrs = '  Open http://' + list[0] + ':' + (v.phonePort || 18777);
+                if (list && list.length) addrs = ' 手机推送：http://' + list[0] + ':' + (v.phonePort || 18777);
             } catch (e) { addrs = ''; }
-            if (v.locSource === 'auto' || !v.locSource) {
-                return 'Auto: uses the car\'s own GPS, and falls back to the phone on port ' + (v.phonePort || 18777) + ' if the native fix is missing.' + addrs + '  Open CarPlay Amap and drive.';
+            if (v.demo) {
+                return '演示模式已打开：抬头显示正在播放内置杭州立交路网。关闭演示后会改用车机或手机定位。' + addrs;
             }
             if (v.locSource === 'phone') {
-                return 'Vector 3D: phone pushes GPS to port ' + (v.phonePort || 18777) + '.' + addrs + '  Paste an Amap polyline on that page for the green line.';
+                return '只用手机定位，请把位置推到端口 ' + (v.phonePort || 18777) + '。' + addrs;
             }
             if (v.locSource === 'car') {
-                return 'Car GPS: native Positioning.currentLocation (WGS-84). rawPositionData is the automatic backup. ' + addrs;
+                return '只用车机 GPS。开到开阔处等待定位，状态栏会显示经纬度。' + addrs;
             }
-            return 'Demo location drives the built-in interchange. Phone bridge stays on so you can still push a real pose.';
+            return '自动定位：优先用车机 GPS，没有信号时再用手机。打开 CarPlay 高德即可。' + addrs;
         }
         if (v.mode === 'arrow-only') {
-            return 'Arrow only: leave the left free. Default X 540 Y 120.';
+            return '仅箭头模式：左边不画路网，只保留转向箭头和剩余距离。';
         }
-        return 'Schematic mode draws a stylised template, not the real map. Switch back to Vector 3D for real geometry.';
+        return '简图模式画的是示意模板，不是真实路网。要看附近真实道路请改回「3D 路网」。';
     }
 
     _startUiTick() {

@@ -14,7 +14,7 @@ var cp = require('child_process');
 var os = require('os');
 
 var ROOT = path.join(__dirname, '..');
-var VERSION = '2.4.5';
+var VERSION = '2.4.6';
 var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@' + VERSION + '.tgz');
 var SKIP_DATA = {
     _fetch_cache: true,

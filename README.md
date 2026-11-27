@@ -1,18 +1,17 @@
-# bmw_hud_nav 2.4.5
+# bmw_hud_nav 2.4.6
 
-v2.4.5 fixes the hard start failure left in 2.4.4: the official runner
+v2.4.6 localises the iDrive settings page to Simplified Chinese and fixes
+the “only a point on the HUD” case: after `oap_link` packs `src/` into
+`javascript/app.js`, the app now still finds `data/roads` and
+`data/car_gps.json`, and it decodes the inherited `currentLocation`
+WGS-84 struct (plus `{value:…}` wrappers) before converting to GCJ-02.
+Turn on **演示模式** in a garage with no GPS to preview the Hangzhou /
+Jiaxing road net. HUD distance text stays ASCII (`120m`, `1.2km`).
+
+v2.4.5 fixed the hard start failure left in 2.4.4: the official runner
 only `require()`s the bundle, so the entry module must construct the app
-and call `start()` at load time, exactly as `robertn_waze_cluster` and
-`robertn_store` do. Without that the process defined the class and exited
-immediately, and a tap on the tile did nothing.
-
-v2.4.4 fixes the start-up sequence so tapping the HUD Nav tile on iDrive 7
-opens the settings page and keeps the process alive. The app now calls
-`initialized()` even if RHMI or entry-point setup fails, starts the HUD
-only after that (matching `robertn_waze_cluster`), and treats the HMI
-application stack as an object with a `ROOT_APP` slot. Start traces go to
-`/tmp/bmw_hud_nav_boot.log`. The 2.4.3 gzip road pack and disk size are
-unchanged.
+and call `start()` at load time. v2.4.4 fixed `initialized()`, the
+`ROOT_APP` stack, and the boot log at `/tmp/bmw_hud_nav_boot.log`.
 
 Custom iDrive 7 HUD navigation. The default **Vector 3D** mode redraws the
 roads in front of the car as a real 3D vector mesh (thin grey net, glowing
@@ -76,7 +75,7 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.5.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.6.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)

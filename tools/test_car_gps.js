@@ -217,13 +217,56 @@ ok(loc._pick(now + 400).source === 'car', 'forced Car GPS source uses car');
 console.log('settings default Auto');
 var s = settings.sanitize({});
 ok(s.locSource === 'auto', 'DEFAULTS.locSource is auto');
-ok(settings.locLabel('auto', 18777) === 'Auto (Car GPS → Phone)', 'locLabel auto');
-ok(settings.locLabel('car') === 'Car GPS', 'locLabel car');
+ok(settings.locLabel('auto', 18777) === '自动（车机优先）', 'locLabel auto');
+ok(settings.locLabel('car') === '仅车机 GPS', 'locLabel car');
+ok(settings.modeLabel('vector-3d') === '3D 路网', 'modeLabel 3d');
+ok(settings.modeLabel('schematic') === '简图', 'modeLabel schematic');
+ok(settings.modeLabel('arrow-only') === '仅箭头', 'modeLabel arrow');
 var cycled = settings.cycleLocSource(s);
 ok(cycled.locSource === 'car', 'cycle auto → car');
 cycled = settings.cycleLocSource(cycled);
 ok(cycled.locSource === 'phone', 'cycle car → phone');
 ok(settings.sanitize({ locSource: 'auto' }).locSource === 'auto', 'sanitize keeps auto');
+
+
+console.log('wrapped and inherited CurrentLocation shapes');
+var wrapped = CarGps.decodeCurrentLocation({
+    value: { latitude: 30.2741, longitude: 120.1551, coordinatesValid: true, heading: 45 },
+});
+ok(wrapped.ok, 'unwrap {value: struct}');
+close(wrapped.lat, 30.2741, 1e-8, 'wrapped lat');
+close(wrapped.heading, 45, 1e-9, 'wrapped heading');
+
+var inherited = CarGps.decodeCurrentLocation({
+    heading: 12,
+    status: 1,
+    guidableLocation: {
+        geoLocation: {
+            baseLocation: {
+                coordinatesValid: true,
+                latitude: 30.2741,
+                longitude: 120.1551,
+            },
+        },
+    },
+});
+ok(inherited.ok, 'inherited GuidableLocation nest ok');
+close(inherited.lat, 30.2741, 1e-8, 'inherited lat');
+close(inherited.heading, 12, 1e-9, 'inherited heading from sibling field');
+
+var deep = CarGps.decodeCurrentLocation({
+    payload: { foo: { latitude: 30.4, longitude: 120.3, coordinatesValid: true } },
+});
+ok(deep.ok, 'deep unwrap+walk ok');
+close(deep.lat, 30.4, 1e-8, 'deep lat');
+
+var headingObj = CarGps.decodeCurrentLocation({
+    latitude: 30.1,
+    longitude: 120.1,
+    coordinatesValid: true,
+    heading: { value: 270 },
+});
+ok(headingObj.ok && headingObj.heading === 270, 'heading {value} unwrapped');
 
 stub.stop();
 ok(!stub.status().started, 'stopped');

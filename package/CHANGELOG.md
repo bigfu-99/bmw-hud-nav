@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.6 — 2026-11-28
+
+- Settings page and every RHMI locale (including English fallbacks) are now
+  Simplified Chinese. Button labels, mode/source names and the status line
+  show GPS yes/no, a short lat/lon, how many nearby roads loaded, and
+  whether a route is matched. The HUD raster atlas is still ASCII-only, so
+  remaining-distance text stays `120m` / `1.2km`.
+- Fixed “HUD only shows a single point” when the official runner bundles
+  `src/` into `javascript/app.js`. Road tiles and `car_gps.json` are now
+  resolved from `process.argv[1]`, `require.main`, `cwd` and parent
+  `data/roads` folders, not just `__dirname`.
+- `currentLocation` decode now unwraps `{value:…}` SOME/IP wrappers and
+  walks the inherited GuidableLocation / GeoLocation / BaseLocation /
+  Wgs84Coordinate3D nest, so a real car fix is not dropped. WGS-84 is
+  still converted to GCJ-02 before the Zhejiang road query.
+- The “演示模式” toggle is labelled clearly: with no GPS (typical in an
+  underground garage) turning it on immediately plays the Hangzhou /
+  Jiaxing preview net so the render path can be checked.
+
+
 ## 2.4.5 — 2026-11-28
 
 - Fixed the actual reason a tap on the HUD Nav tile did nothing: the

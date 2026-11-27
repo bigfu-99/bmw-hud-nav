@@ -19,8 +19,9 @@
 var fs = require('fs');
 var path = require('path');
 var coords = require('./coords.js');
+var appPaths = require('./app_paths.js');
 
-var DEFAULT_FILE = path.join(__dirname, '..', 'data', 'car_gps.json');
+var DEFAULT_FILE = appPaths.findCarGpsFile() || path.join(__dirname, '..', 'data', 'car_gps.json');
 var DEFAULT_STALE_MS = 2000;
 
 var DEFAULTS = {
@@ -35,7 +36,14 @@ var DEFAULTS = {
     stalePrimaryMs: DEFAULT_STALE_MS,
 };
 
-var NEST_KEYS = ['position', 'coordinate', 'coordinates', 'wgs84', 'geo', 'location', 'base', 'wgs84Coordinate'];
+var NEST_KEYS = [
+    'position', 'coordinate', 'coordinates', 'wgs84', 'geo', 'location', 'base', 'wgs84Coordinate',
+    'currentLocation', 'rawPositionData',
+    'guidableLocation', 'GuidableLocation',
+    'geoLocation', 'GeoLocation',
+    'baseLocation', 'BaseLocation',
+    'wgs84Coordinate3D', 'Wgs84Coordinate3D',
+];
 
 function merge(a, b) {
     var o = {};
@@ -64,8 +72,10 @@ function loadFile(file) {
 
 function loadConfig(opts) {
     opts = opts || {};
-    var file = opts.file || DEFAULT_FILE;
-    return merge(DEFAULTS, merge(loadFile(file), opts.config));
+    var file = opts.file || appPaths.findCarGpsFile() || DEFAULT_FILE;
+    var cfg = merge(DEFAULTS, merge(loadFile(file), opts.config));
+    cfg._file = file && appPaths.exists(file) ? file : (loadFile(file) ? file : '');
+    return cfg;
 }
 
 function num(v) {
@@ -129,8 +139,25 @@ function coerceWgs84(rawLat, rawLon) {
     return { lat: lat, lon: lon, unit: 'degrees' };
 }
 
+function unwrapValue(v, depth) {
+    depth = depth || 0;
+    if (v == null || typeof v !== 'object' || depth > 5) return v;
+    if (v.latitude != null || v.longitude != null || v.lat != null || v.lon != null ||
+        v.position != null || v.coordinate != null || v.coordinates != null ||
+        v.guidableLocation != null || v.geoLocation != null || v.baseLocation != null) {
+        return v;
+    }
+    var inner = null;
+    if (v.value != null && typeof v.value === 'object') inner = v.value;
+    else if (v._value != null && typeof v._value === 'object') inner = v._value;
+    else if (v.data != null && typeof v.data === 'object' && !Buffer.isBuffer(v.data)) inner = v.data;
+    else if (v.payload != null && typeof v.payload === 'object') inner = v.payload;
+    if (inner) return unwrapValue(inner, depth + 1);
+    return v;
+}
+
 function extractLatLon(obj, depth) {
-    if (!obj || typeof obj !== 'object' || depth > 6) return null;
+    if (!obj || typeof obj !== 'object' || depth > 8) return null;
     var valid = boolish(obj.coordinatesValid);
     if (valid == null && obj.valid != null) valid = boolish(obj.valid);
     var lat = obj.latitude != null ? obj.latitude : obj.lat;
@@ -139,14 +166,31 @@ function extractLatLon(obj, depth) {
         return { lat: num(lat), lon: num(lon), valid: valid, from: 'direct' };
     }
     var i;
+    var nested;
     for (i = 0; i < NEST_KEYS.length; i++) {
         if (obj[NEST_KEYS[i]] && typeof obj[NEST_KEYS[i]] === 'object') {
-            var nested = extractLatLon(obj[NEST_KEYS[i]], (depth || 0) + 1);
+            nested = extractLatLon(obj[NEST_KEYS[i]], (depth || 0) + 1);
             if (nested) {
                 if (nested.valid == null && valid != null) nested.valid = valid;
                 if (!nested.from || nested.from === 'direct') nested.from = NEST_KEYS[i];
                 return nested;
             }
+        }
+    }
+    /* Deep walk inherited / vendor wrappers not in NEST_KEYS. Skip arrays
+       (entrancePointList, bounding boxes) so we do not pick a side door. */
+    var keys = Object.keys(obj);
+    for (i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (NEST_KEYS.indexOf(k) >= 0) continue;
+        var child = obj[k];
+        if (!child || typeof child !== 'object' || Array.isArray(child)) continue;
+        if (Buffer.isBuffer(child)) continue;
+        nested = extractLatLon(child, (depth || 0) + 1);
+        if (nested) {
+            if (nested.valid == null && valid != null) nested.valid = valid;
+            if (!nested.from || nested.from === 'direct') nested.from = k;
+            return nested;
         }
     }
     return null;
@@ -250,11 +294,13 @@ function finishDecode(obj, fieldName) {
 }
 
 function decodeCurrentLocation(value) {
+    value = unwrapValue(value);
     if (value == null || typeof value !== 'object') return fail('empty', { sourceField: 'currentLocation' });
     return finishDecode(value, 'currentLocation');
 }
 
 function decodeRawPosition(value) {
+    value = unwrapValue(value);
     if (value == null || typeof value !== 'object') return fail('empty', { sourceField: 'rawPositionData' });
     var fix = pickFixType(value);
     if (fix === 0) {
@@ -524,6 +570,7 @@ CarGpsStub.prototype.status = function () {
         instance: this._cfg && this._cfg.instance || '',
         field: this._cfg && this._cfg.field || '',
         backupField: this._cfg && this._cfg.backupField || '',
+        configFile: this._cfg && this._cfg._file || '',
     };
 };
 
@@ -539,6 +586,7 @@ module.exports = {
     decodeCurrentLocation: decodeCurrentLocation,
     decodeRawPosition: decodeRawPosition,
     extractLatLon: extractLatLon,
+    unwrapValue: unwrapValue,
     coerceWgs84: coerceWgs84,
     wrapHeading: wrapHeading,
     estimateSpeed: estimateSpeed,

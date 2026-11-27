@@ -219,16 +219,16 @@ function cycleLocSource(values) {
 }
 
 function modeLabel(mode) {
-    if (mode === 'schematic') return 'Schematic';
-    if (mode === 'arrow-only') return 'Arrow only';
-    return 'Vector 3D';
+    if (mode === 'schematic') return '简图';
+    if (mode === 'arrow-only') return '仅箭头';
+    return '3D 路网';
 }
 
 function locLabel(src, port) {
-    if (src === 'auto') return 'Auto (Car GPS → Phone)';
-    if (src === 'car') return 'Car GPS';
-    if (src === 'demo') return 'Demo';
-    return 'Phone (' + (port || 18777) + ')';
+    if (src === 'auto') return '自动（车机优先）';
+    if (src === 'car') return '仅车机 GPS';
+    if (src === 'demo') return '演示路线';
+    return '仅手机（端口 ' + (port || 18777) + '）';
 }
 
 function layerSize(values) {

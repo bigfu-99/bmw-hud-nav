@@ -14,6 +14,7 @@ var path = require('path');
 var zlib = require('zlib');
 var coords = require('./coords.js');
 var schematic = require('./schematic.js');
+var appPaths = require('./app_paths.js');
 
 var DEFAULT_CELL = 0.01;
 var AHEAD = 500;
@@ -69,13 +70,7 @@ function widthOf(road) {
 }
 
 function candidates(explicit) {
-    var list = [];
-    if (explicit) list.push(explicit);
-    if (process.env.BMW_HUD_NAV_ROADS) list.push(process.env.BMW_HUD_NAV_ROADS);
-    list.push(path.join(__dirname, '..', 'data', 'roads'));
-    list.push(path.join(__dirname, 'data', 'roads'));
-    list.push('/var/opt/bmw_hud_nav/roads');
-    return list;
+    return appPaths.roadsCandidates(explicit);
 }
 
 function isGzipBuffer(buf) {
@@ -227,10 +222,14 @@ function RoadStore(opts) {
     this._chunkCache = {};
     this._maxTiles = opts.maxTiles != null ? opts.maxTiles : DEFAULT_MAX_TILES;
     this._maxChunks = opts.maxChunks != null ? opts.maxChunks : DEFAULT_MAX_CHUNKS;
+    this._loadedDir = '';
+    this._loadError = '';
+    this._triedDirs = [];
 }
 
 RoadStore.prototype.loadDir = function (dir) {
     var dirs = candidates(dir);
+    this._triedDirs = dirs.slice();
     var i, j;
     var seen = {};
     var skip = { 'car_gps.json': 1, '_fetch_cache': 1, tiles: 1, chunks: 1, 'index.v1.json': 1 };
@@ -255,12 +254,18 @@ RoadStore.prototype.loadDir = function (dir) {
             seen[files[j]] = 1;
             try {
                 var loaded = loadJson(files[j]);
-                if (loaded && loaded.kind === 'tile-index') this._addIndex(loaded);
-                else this.addSet(loaded);
+                if (loaded && loaded.kind === 'tile-index') {
+                    if (!this._loadedDir) this._loadedDir = path.dirname(files[j]);
+                    this._addIndex(loaded);
+                } else this.addSet(loaded);
             } catch (err) {
                 this._log.warn('road store: failed ' + files[j] + ': ' + (err && err.message || err));
             }
         }
+    }
+    if (!this._indexes.length && !this._loaded) {
+        this._loadError = 'no roads found in ' + dirs.join(', ');
+        this._log.warn && this._log.warn('road store: ' + this._loadError);
     }
     return this._loaded;
 };
@@ -314,6 +319,9 @@ RoadStore.prototype.tileStats = function () {
         cachedChunks: Object.keys(this._chunkCache).length,
         cachedRoads: this.cachedCount(),
         residentSets: this._sets.length,
+        loadedDir: this._loadedDir || '',
+        loadError: this._loadError || '',
+        triedDirs: this._triedDirs || [],
     };
 };
 
