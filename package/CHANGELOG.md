@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.5 — 2026-11-28
+
+- Fixed the actual reason a tap on the HUD Nav tile did nothing: the
+  official `javascript/runner.js` (and oap_link's fallback LOADER) only
+  `require()`s the bundle. `robertn_waze_cluster` and `robertn_store`
+  construct the app and call `start()` at the bottom of the entry module.
+  2.4.4 still only exported the class (`module.exports = HudNavApp`), so
+  the process defined the class and exited immediately. The entry now
+  does `new HudNavApp(); app.start()` the same way the working apps do.
+- The 2.4.4 start-order, `initialized()` fallback, ROOT_APP stack fix
+  and boot log are unchanged.
+
+
 ## 2.4.4 — 2026-11-28
 
 - Fixed the head-unit start path that made a tap on the HUD Nav tile do

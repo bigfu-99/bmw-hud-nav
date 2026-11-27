@@ -124,7 +124,7 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var ver = (this._packageJson && this._packageJson.version) || '2.4.4';
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.5';
         try {
             var loaded = settings.load(this);
             this._values = loaded.values;
@@ -581,3 +581,19 @@ class HudNavApp extends OnlineApp {
 }
 
 module.exports = HudNavApp;
+
+/* Official runner.js (and oap_link's LOADER) only require() the bundle.
+ * robertn_waze_cluster and robertn_store therefore construct the app and
+ * call start() at load time. Without this the process defines the class
+ * and exits immediately, so a tap on the tile does nothing. */
+if (!process.env.BMW_HUD_NAV_NO_AUTO_START) {
+    var app = new HudNavApp();
+    if (typeof app.start === 'function') {
+        Promise.resolve(app.start()).catch(function (err) {
+            try { logger.error('bmw_hud_nav failed to start: ' + (err && err.message || err)); } catch (e) { /* ignore */ }
+            try { boot('start() failed: ' + (err && err.message || err)); } catch (e2) { /* ignore */ }
+        });
+    } else {
+        try { boot('OnlineApp.start is missing; constructed only'); } catch (e3) { /* ignore */ }
+    }
+}

@@ -1,4 +1,5 @@
 'use strict';
+process.env.BMW_HUD_NAV_NO_AUTO_START = '1';
 /**
  * Stub-oap-sdk boot test: initialized() is always called, HUD starts after
  * it, a tile click opens ST_OnlineApps_HudNav, and a ROOT_APP stack object
@@ -47,7 +48,7 @@ fs.writeFileSync(path.join(stubRoot, 'core', 'OnlineApp.js'), [
     "        super();",
     "        this.rhmiApplication = null;",
     "        this.startReason = 'ENTRY_POINT';",
-    "        this._packageJson = { version: '2.4.4', name: 'bmw_hud_nav' };",
+    "        this._packageJson = { version: '2.4.5', name: 'bmw_hud_nav' };",
     "        this.appDescription = { application: { entryPoints: [{ uuid: '" + ENTRY_UUID + "', name: 'bmw_hud_nav' }] } };",
     "        this._lastUuid = '" + ENTRY_UUID + "';",
     "        this._initCalls = 0;",

@@ -1,4 +1,10 @@
-# bmw_hud_nav 2.4.4
+# bmw_hud_nav 2.4.5
+
+v2.4.5 fixes the hard start failure left in 2.4.4: the official runner
+only `require()`s the bundle, so the entry module must construct the app
+and call `start()` at load time, exactly as `robertn_waze_cluster` and
+`robertn_store` do. Without that the process defined the class and exited
+immediately, and a tap on the tile did nothing.
 
 v2.4.4 fixes the start-up sequence so tapping the HUD Nav tile on iDrive 7
 opens the settings page and keeps the process alive. The app now calls
@@ -70,7 +76,7 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.4.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.5.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)
