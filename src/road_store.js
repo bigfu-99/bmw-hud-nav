@@ -1,25 +1,17 @@
 'use strict';
 /**
- * Offline vector-road grid. Files in data/roads/*.json use 0.01° cells
- * so a HUD query (≈500 m ahead, 60 m behind, 350 m to each side) only
- * touches the few tiles that overlap the car's local window.
+ * Offline vector-road grid. Large city packs ship as data/roads/index.json
+ * plus data/roads/chunks/c_*.json.gz (kind: "tile-index", version 2):
+ * 0.25° gzip chunks of integer-delta coordinates, lazily gunzipped and
+ * cached as 0.05° subtiles so the head unit never holds the whole net
+ * in RAM. Small files such as demo.json are still loaded in full.
  *
- * Large city packs ship as data/roads/index.json + data/roads/tiles/*.json
- * (kind: "tile-index"). Those tiles are loaded on demand and evicted when
- * the car leaves them, so the head unit never holds the whole net in RAM.
- * Small files such as demo.json are still loaded in full at startup.
- *
- * File shape:
- * {
- *   "version": 1,
- *   "crs": "GCJ-02",
- *   "cell": 0.01,
- *   "roads": [ { "id", "class", "width", "name", "pts": [[lon,lat], [lon,lat]] } ],
- *   "cells": { "3123_12147": { "ids": ["r1"] } }   // optional index
- * }
+ * Compact chunk shape (v2):
+ * v2 chunk: integer scale plus compact rows (id, class code, name, delta pts).
  */
 var fs = require('fs');
 var path = require('path');
+var zlib = require('zlib');
 var coords = require('./coords.js');
 var schematic = require('./schematic.js');
 
@@ -27,6 +19,8 @@ var DEFAULT_CELL = 0.01;
 var AHEAD = 500;
 var BEHIND = 60;
 var SIDE = 350;
+var DEFAULT_MAX_TILES = 20;
+var DEFAULT_MAX_CHUNKS = 2;
 
 var CLASS_WIDTH = {
     motorway: 8.5,
@@ -48,6 +42,26 @@ var CLASS_WIDTH = {
     trunk_roundabout: 6,
 };
 
+var CLASS_FROM_CODE = {
+    mw: 'motorway',
+    ml: 'motorway_link',
+    tr: 'trunk',
+    tl: 'trunk_link',
+    pr: 'primary',
+    pl: 'primary_link',
+    se: 'secondary',
+    sl: 'secondary_link',
+    te: 'tertiary',
+    el: 'tertiary_link',
+    re: 'residential',
+    un: 'unclassified',
+    sv: 'service',
+    lv: 'living_street',
+    rp: 'ramp',
+    ra: 'roundabout',
+    tra: 'trunk_roundabout',
+};
+
 function widthOf(road) {
     if (road && road.width > 0) return road.width;
     var c = road && road.class;
@@ -62,6 +76,57 @@ function candidates(explicit) {
     list.push(path.join(__dirname, 'data', 'roads'));
     list.push('/var/opt/bmw_hud_nav/roads');
     return list;
+}
+
+function isGzipBuffer(buf) {
+    return buf && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+}
+
+function readMaybeGzipJson(file) {
+    var buf = fs.readFileSync(file);
+    if (isGzipBuffer(buf) || /\.gz$/i.test(file)) {
+        buf = zlib.gunzipSync(buf);
+    }
+    return JSON.parse(buf.toString('utf8'));
+}
+
+function decodeDeltaPts(flat, scale) {
+    var pts = [];
+    if (!flat || flat.length < 2) return pts;
+    scale = scale || 100000;
+    var lon = Number(flat[0]);
+    var lat = Number(flat[1]);
+    pts.push([lon / scale, lat / scale]);
+    var i;
+    for (i = 2; i + 1 < flat.length; i += 2) {
+        lon += Number(flat[i]);
+        lat += Number(flat[i + 1]);
+        pts.push([lon / scale, lat / scale]);
+    }
+    return pts;
+}
+
+function expandCompactRoads(raw) {
+    var scale = (raw && (raw.s || raw.scale)) || 100000;
+    var list = (raw && (raw.r || raw.roads)) || [];
+    var roads = [];
+    var i;
+    for (i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row) continue;
+        if (Array.isArray(row)) {
+            if (!row[3] || row[3].length < 4) continue;
+            roads.push({
+                id: row[0],
+                class: CLASS_FROM_CODE[row[1]] || row[1] || 'residential',
+                name: row[2] || '',
+                pts: decodeDeltaPts(row[3], scale),
+            });
+        } else if (row.pts && row.pts.length) {
+            roads.push(row);
+        }
+    }
+    return roads;
 }
 
 function normalizeRoad(r, crs, opt) {
@@ -101,11 +166,14 @@ function normalizeRoad(r, crs, opt) {
 }
 
 function loadJson(file, opt) {
-    var raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    var raw = readMaybeGzipJson(file);
     if (raw && raw.kind === 'tile-index') {
         raw.file = file;
         raw.dir = path.dirname(file);
         return raw;
+    }
+    if (raw && (raw.kind === 'chunk' || raw.v === 2) && (raw.r || raw.roads)) {
+        raw = { version: 2, crs: raw.crs || 'GCJ-02', cell: raw.g || 0.05, roads: expandCompactRoads(raw), file: file };
     }
     var cell = raw.cell || DEFAULT_CELL;
     var crs = raw.crs || 'GCJ-02';
@@ -131,7 +199,11 @@ function buildIndex(set) {
         var r = set.roads[i];
         var seen = {};
         for (j = 0; j < r.pts.length; j++) {
-            var k = coords.cellKey(r.pts[j].lat, r.pts[j].lon, cell);
+            var p = r.pts[j];
+            var lat, lon;
+            if (Array.isArray(p)) { lon = p[0]; lat = p[1]; }
+            else { lat = p.lat; lon = p.lon; }
+            var k = coords.cellKey(lat, lon, cell);
             if (seen[k]) continue;
             seen[k] = 1;
             if (!map[k]) map[k] = { ids: [] };
@@ -152,13 +224,16 @@ function RoadStore(opts) {
     this._indexed = 0;
     this._indexes = [];
     this._tileCache = {};
-    this._maxTiles = opts.maxTiles != null ? opts.maxTiles : 20;
+    this._chunkCache = {};
+    this._maxTiles = opts.maxTiles != null ? opts.maxTiles : DEFAULT_MAX_TILES;
+    this._maxChunks = opts.maxChunks != null ? opts.maxChunks : DEFAULT_MAX_CHUNKS;
 }
 
 RoadStore.prototype.loadDir = function (dir) {
     var dirs = candidates(dir);
     var i, j;
     var seen = {};
+    var skip = { 'car_gps.json': 1, '_fetch_cache': 1, tiles: 1, chunks: 1, 'index.v1.json': 1 };
     for (i = 0; i < dirs.length; i++) {
         var d = dirs[i];
         if (!d || !fs.existsSync(d)) continue;
@@ -171,7 +246,7 @@ RoadStore.prototype.loadDir = function (dir) {
             try { names = fs.readdirSync(d); } catch (e2) { continue; }
             for (j = 0; j < names.length; j++) {
                 var nm = names[j];
-                if (nm === 'car_gps.json' || nm === '_fetch_cache' || nm === 'tiles') continue;
+                if (skip[nm]) continue;
                 if (/\.json$/.test(nm)) files.push(path.join(d, nm));
             }
         }
@@ -203,7 +278,6 @@ RoadStore.prototype.addSet = function (set) {
     if (!set.roads.length) return;
     buildIndex(set);
     this._sets.push(set);
-    var i;
     for (i = 0; i < set.roads.length; i++) {
         this._byId[set.roads[i].id] = set.roads[i];
         this._idRef[set.roads[i].id] = (this._idRef[set.roads[i].id] || 0) + 1;
@@ -237,6 +311,7 @@ RoadStore.prototype.tileStats = function () {
         indexes: this._indexes.length,
         indexedRoads: this._indexed,
         cachedTiles: Object.keys(this._tileCache).length,
+        cachedChunks: Object.keys(this._chunkCache).length,
         cachedRoads: this.cachedCount(),
         residentSets: this._sets.length,
     };
@@ -247,17 +322,161 @@ RoadStore.prototype.road = function (id) {
 };
 
 RoadStore.prototype._addIndex = function (idx) {
-    if (!idx || !idx.tiles) return;
+    if (!idx || (!idx.tiles && !idx.chunks)) return;
     idx.dir = idx.dir || (idx.file ? path.dirname(idx.file) : '');
     this._indexes.push(idx);
     if (idx.cell) this._cell = Math.min(this._cell, idx.cell) || this._cell;
     this._indexed += idx.roads || 0;
     this._log.info && this._log.info('road store: tile index ' + (idx.name || idx.file) +
-        ' roads=' + (idx.roads || 0) + ' tiles=' + (idx.tileCount || Object.keys(idx.tiles).length));
+        ' roads=' + (idx.roads || 0) +
+        ' chunks=' + (idx.chunkCount || (idx.chunks ? Object.keys(idx.chunks).length : 0)) +
+        ' tiles=' + (idx.tileCount || (idx.tiles ? Object.keys(idx.tiles).length : 0)));
 };
 
 RoadStore.prototype._tilePath = function (idx, rec) {
     return path.join(idx.dir, rec.file);
+};
+
+RoadStore.prototype._evictMap = function (cache, max) {
+    var keys = Object.keys(cache);
+    if (keys.length <= max) return [];
+    keys.sort(function (a, b) {
+        return (cache[a].used || 0) - (cache[b].used || 0);
+    });
+    return keys.slice(0, keys.length - max);
+};
+
+function indexCompactCells(rows, scale, cell) {
+    var map = {};
+    var i, j, lon, lat, k, seen, flat;
+    scale = scale || 100000;
+    cell = cell || 0.05;
+    for (i = 0; i < rows.length; i++) {
+        flat = rows[i] && rows[i][3];
+        if (!flat || flat.length < 4) continue;
+        lon = Number(flat[0]);
+        lat = Number(flat[1]);
+        seen = {};
+        k = coords.cellKey(lat / scale, lon / scale, cell);
+        map[k] = map[k] || [];
+        map[k].push(i);
+        seen[k] = 1;
+        for (j = 2; j + 1 < flat.length; j += 2) {
+            lon += Number(flat[j]);
+            lat += Number(flat[j + 1]);
+            k = coords.cellKey(lat / scale, lon / scale, cell);
+            if (seen[k]) continue;
+            seen[k] = 1;
+            if (!map[k]) map[k] = [];
+            map[k].push(i);
+        }
+    }
+    return map;
+}
+
+function cellOwnerChunkId(cellKey, cell, chunk) {
+    var parts = String(cellKey).split('_');
+    if (parts.length < 2) return '';
+    var step = Math.round((chunk || 0.25) / (cell || 0.05));
+    if (!step) step = 5;
+    return Math.floor(Number(parts[0]) / step) + '_' + Math.floor(Number(parts[1]) / step);
+}
+
+function cellOwnedByChunk(cellKey, rec, cell, chunkId, chunk) {
+    return cellOwnerChunkId(cellKey, cell, chunk) === String(chunkId);
+}
+
+RoadStore.prototype._getDecodedChunk = function (idx, id, rec) {
+    var cacheKey = (idx.name || idx.file || 'idx') + '::chunk::' + id;
+    if (this._chunkCache[cacheKey] && this._chunkCache[cacheKey].rows) {
+        this._chunkCache[cacheKey].used = Date.now();
+        return this._chunkCache[cacheKey];
+    }
+    var file = rec && rec.file ? this._tilePath(idx, rec) : (this._chunkCache[cacheKey] && this._chunkCache[cacheKey].file);
+    var raw;
+    try {
+        raw = readMaybeGzipJson(file);
+    } catch (err) {
+        this._log.warn('road store: chunk ' + file + ': ' + (err && err.message || err));
+        return null;
+    }
+    if (this._chunkCache[cacheKey] && this._chunkCache[cacheKey].cells) {
+        this._chunkCache[cacheKey].rows = raw.r || raw.roads;
+        this._chunkCache[cacheKey].used = Date.now();
+        return this._chunkCache[cacheKey];
+    }
+    var rows = raw.r || raw.roads;
+    if (!rows || !rows.length) return null;
+    var scale = raw.s || raw.scale || idx.scale || 100000;
+    var cell = idx.cell || raw.g || 0.05;
+    var cells = indexCompactCells(rows, scale, cell);
+    var entry = {
+        key: cacheKey,
+        rows: rows,
+        scale: scale,
+        cell: cell,
+        crs: raw.crs || idx.crs || 'GCJ-02',
+        cells: cells,
+        n: rows.length,
+        used: Date.now(),
+        rec: rec,
+        file: file,
+    };
+    this._chunkCache[cacheKey] = entry;
+    this._evictChunks();
+    return entry;
+};
+
+RoadStore.prototype._evictChunks = function () {
+    var drop = this._evictMap(this._chunkCache, this._maxChunks);
+    var i;
+    for (i = 0; i < drop.length; i++) delete this._chunkCache[drop[i]];
+};
+
+RoadStore.prototype._materializeSubtile = function (idx, cellKey, chunkEnt) {
+    var cacheKey = (idx.name || idx.file || 'idx') + '::' + cellKey;
+    if (this._tileCache[cacheKey]) {
+        this._tileCache[cacheKey].used = Date.now();
+        return this._tileCache[cacheKey];
+    }
+    var list = chunkEnt.cells && chunkEnt.cells[cellKey];
+    if (!list || !list.length) return null;
+    var roads = [];
+    var i, seen = {};
+    for (i = 0; i < list.length; i++) {
+        var row = chunkEnt.rows[list[i]];
+        if (!row) continue;
+        var src = Array.isArray(row) ? {
+            id: row[0],
+            class: CLASS_FROM_CODE[row[1]] || row[1] || 'residential',
+            name: row[2] || '',
+            pts: decodeDeltaPts(row[3], chunkEnt.scale),
+        } : row;
+        if (!src.id || seen[src.id]) continue;
+        seen[src.id] = 1;
+        var nr = normalizeRoad(src, chunkEnt.crs || 'GCJ-02', { beautify: false });
+        if (nr) roads.push(nr);
+    }
+    if (!roads.length) return null;
+    var set = {
+        version: 2,
+        crs: 'GCJ-02',
+        cell: chunkEnt.cell || 0.05,
+        roads: roads,
+        cells: null,
+        file: chunkEnt.file,
+    };
+    buildIndex(set);
+    for (i = 0; i < set.roads.length; i++) {
+        this._byId[set.roads[i].id] = set.roads[i];
+        this._idRef[set.roads[i].id] = (this._idRef[set.roads[i].id] || 0) + 1;
+    }
+    this._sets.push(set);
+    var rec = chunkEnt.rec || {};
+    var entry = { key: cacheKey, set: set, n: set.roads.length, used: Date.now(), lat: rec.minLat, lon: rec.minLon };
+    this._tileCache[cacheKey] = entry;
+    this._evictTiles();
+    return entry;
 };
 
 RoadStore.prototype._loadTile = function (idx, key, rec) {
@@ -290,15 +509,10 @@ RoadStore.prototype._loadTile = function (idx, key, rec) {
 };
 
 RoadStore.prototype._evictTiles = function () {
-    var keys = Object.keys(this._tileCache);
-    if (keys.length <= this._maxTiles) return;
-    keys.sort(function (a, b) {
-        return (this._tileCache[a].used || 0) - (this._tileCache[b].used || 0);
-    }.bind(this));
-    var drop = keys.length - this._maxTiles;
+    var drop = this._evictMap(this._tileCache, this._maxTiles);
     var i, j;
-    for (i = 0; i < drop; i++) {
-        var ent = this._tileCache[keys[i]];
+    for (i = 0; i < drop.length; i++) {
+        var ent = this._tileCache[drop[i]];
         if (!ent || !ent.set) continue;
         var roads = ent.set.roads || [];
         for (j = 0; j < roads.length; j++) {
@@ -311,8 +525,41 @@ RoadStore.prototype._evictTiles = function () {
         }
         var si = this._sets.indexOf(ent.set);
         if (si >= 0) this._sets.splice(si, 1);
-        delete this._tileCache[keys[i]];
+        delete this._tileCache[drop[i]];
     }
+};
+
+function overlaps(rec, minLat, maxLat, minLon, maxLon) {
+    var a0 = rec.minLat != null ? rec.minLat : 90, a1 = rec.maxLat != null ? rec.maxLat : -90;
+    var o0 = rec.minLon != null ? rec.minLon : 180, o1 = rec.maxLon != null ? rec.maxLon : -180;
+    return !(a1 < minLat || a0 > maxLat || o1 < minLon || o0 > maxLon);
+}
+
+RoadStore.prototype._ensureChunkWindow = function (idx, minLat, maxLat, minLon, maxLon) {
+    var chunks = idx.chunks || {};
+    var loaded = 0;
+    var id, k;
+    var cell = idx.cell || 0.05;
+    for (id in chunks) {
+        if (!Object.prototype.hasOwnProperty.call(chunks, id)) continue;
+        var rec = chunks[id];
+        if (!overlaps(rec, minLat, maxLat, minLon, maxLon)) continue;
+        var chunkEnt = this._getDecodedChunk(idx, id, rec);
+        if (!chunkEnt || !chunkEnt.cells) continue;
+        var cells = chunkEnt.cells || {};
+        for (k in cells) {
+            if (!Object.prototype.hasOwnProperty.call(cells, k)) continue;
+            if (!cellOwnedByChunk(k, rec, cell, id, idx.chunk || 0.25)) continue;
+            var parts = k.split('_');
+            if (parts.length < 2) continue;
+            var cLat0 = Number(parts[0]) * cell;
+            var cLon0 = Number(parts[1]) * cell;
+            if (cLat0 + cell < minLat || cLat0 > maxLat || cLon0 + cell < minLon || cLon0 > maxLon) continue;
+            if (this._materializeSubtile(idx, k, chunkEnt)) loaded++;
+        }
+        chunkEnt.rows = null;
+    }
+    return loaded;
 };
 
 RoadStore.prototype.ensureAround = function (pose, window) {
@@ -330,13 +577,15 @@ RoadStore.prototype.ensureAround = function (pose, window) {
     var loaded = 0, s, k;
     for (s = 0; s < this._indexes.length; s++) {
         var idx = this._indexes[s];
+        if (idx.chunks) {
+            loaded += this._ensureChunkWindow(idx, minLat, maxLat, minLon, maxLon);
+            continue;
+        }
         var tiles = idx.tiles || {};
         for (k in tiles) {
             if (!Object.prototype.hasOwnProperty.call(tiles, k)) continue;
             var rec = tiles[k];
-            var a0 = rec.minLat != null ? rec.minLat : 90, a1 = rec.maxLat != null ? rec.maxLat : -90;
-            var o0 = rec.minLon != null ? rec.minLon : 180, o1 = rec.maxLon != null ? rec.maxLon : -180;
-            if (a1 < minLat || a0 > maxLat || o1 < minLon || o0 > maxLon) continue;
+            if (!overlaps(rec, minLat, maxLat, minLon, maxLon)) continue;
             if (this._loadTile(idx, k, rec)) loaded++;
         }
     }
@@ -426,6 +675,7 @@ module.exports = {
     RoadStore: RoadStore,
     widthOf: widthOf,
     CLASS_WIDTH: CLASS_WIDTH,
+    CLASS_FROM_CODE: CLASS_FROM_CODE,
     AHEAD: AHEAD,
     BEHIND: BEHIND,
     SIDE: SIDE,

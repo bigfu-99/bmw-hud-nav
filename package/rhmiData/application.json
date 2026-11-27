@@ -5,7 +5,7 @@
     "type": "OnlineApp",
     "name": "bmw_hud_nav",
     "vendor": "bmw-hud-nav",
-    "version": "2.4.2",
+    "version": "2.4.3",
     "defaultLanguage": "en_GB",
     "uiDescriptions": [
       {

@@ -1,6 +1,6 @@
 {
   "name": "bmw_hud_nav",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "iDrive 7 HUD navigation: Vector 3D real-road mesh with a glowing green route, plus schematic and arrow-only modes. Native car GPS by default (Auto: car then phone), Zhejiang offline roads, CarPlay green-line inference.",
   "private": false,
   "main": "javascript/runner.js",

@@ -1,10 +1,15 @@
-# bmw_hud_nav 2.4.2
+# bmw_hud_nav 2.4.3
 
 Custom iDrive 7 HUD navigation. The default **Vector 3D** mode redraws the
 roads in front of the car as a real 3D vector mesh (thin grey net, glowing
 green route, white chevron) and stacks the turn arrow + remaining distance
 on the right. It is built for CarPlay + 高德: 高德 keeps speaking the
 turns, while the head unit draws the map from real coordinates.
+
+v2.4.3 keeps every road from the 2.4.1/2.4.2 Zhejiang pack but stores
+them as gzip `0.25°` chunks so the package fits the head-unit disk
+quota (the 2.4.2 install failed with `E_APP_MANAGER_MAX_DISK_USAGE_EXCEEDED`
+because 3,474 small JSON files wasted 4 KB blocks and finished over 50 MB).
 
 v2.4.2 is the installable store package. It keeps the 2.4.1 Zhejiang
 road pack and native car GPS, and fixes the head-unit installer crash
@@ -57,7 +62,7 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.2.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.3.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)
@@ -111,7 +116,7 @@ Tiles live in `data/roads/` as GCJ-02. The package ships:
 
 - `demo.json` — the built-in demonstration interchange / S-curve / roundabout
   (Shanghai-area coordinates, used by Demo mode)
-- `index.json` + `tiles/t_*.json` — Jiaxing + Hangzhou in full, plus
+- `index.json` + `chunks/c_*.json.gz` — Jiaxing + Hangzhou in full, plus
   a Zhejiang-wide arterial net, loaded lazily around the car
 
 Urban cores (Pinghu, Jiaxing city, Jiashan, Haiyan, Haining, Tongxiang,
@@ -160,7 +165,7 @@ cluster-render protocol used by Vector 3D (see upstream `PROTOCOL.md`):
 
 - `src/` — Node 8.16 app (no optional chaining, `??`, or object spread)
 - `data/roads/demo.json` — built-in vector world
-- `data/roads/index.json` + `data/roads/tiles/` — Zhejiang offline pack (lazy)
+- `data/roads/index.json` + `data/roads/chunks/` — Zhejiang offline pack (lazy)
 - `data/car_gps.json` — empty car-GPS hook
 - `preview_vector3d.png` / `preview_vector3d_v23.png` / `preview_vector3d_v23_motion.mp4` — same mesh, camera
   and shading as the car (2× SSAA previews, additive windshield mix)

@@ -21,12 +21,14 @@ if (!fs.existsSync(indexFile)) {
 }
 
 var index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
-console.log('zj pack  roads=' + index.roads + ' tiles=' + index.tileCount + ' crs=' + index.crs);
+console.log('zj pack  roads=' + index.roads + ' cells=' + index.tileCount + ' chunks=' + index.chunkCount + ' crs=' + index.crs);
 
 ok(index.kind === 'tile-index', 'index is a tile-index');
 ok(index.crs === 'GCJ-02', 'tiles are GCJ-02');
 ok(index.roads > 80000, 'pack has a province-scale road count (' + index.roads + ')');
-ok(index.tileCount > 1000, 'pack is sharded (' + index.tileCount + ' tiles)');
+ok(index.tileCount > 1000, 'logical 0.05° coverage is still sharded (' + index.tileCount + ' cells)');
+ok(index.chunkCount > 50 && index.chunkCount < 500, 'roads ship as a few hundred gzip chunks (' + index.chunkCount + ')');
+ok(index.encoding === 'delta-int-gzip' && index.chunk === 0.25, 'chunks are 0.25° delta-int gzip');
 
 var store = new RoadStore({ log: { info: function () {}, warn: function () {}, error: function () {} }, maxTiles: 20 });
 store.loadDir(path.join(ROOT, 'data', 'roads'));
@@ -72,7 +74,7 @@ var stats = store.tileStats();
 ok(stats.cachedTiles > 0 && stats.cachedTiles <= 20, 'lazy cache holds a handful of tiles (' + stats.cachedTiles + ')');
 ok(stats.cachedRoads < index.roads, 'cache is a subset of the pack (' + stats.cachedRoads + ' < ' + index.roads + ')');
 var heap1 = process.memoryUsage().heapUsed;
-ok(heap1 < 80 * 1024 * 1024, 'heap after coverage queries < 80 MB (' + Math.round(heap1 / 1048576) + ' MB, delta ' + Math.round((heap1 - heap0) / 1048576) + ' MB)');
+ok(heap1 < 40 * 1024 * 1024, 'heap after coverage queries < 40 MB (' + Math.round(heap1 / 1048576) + ' MB, delta ' + Math.round((heap1 - heap0) / 1048576) + ' MB)');
 
 console.log('route infer on Hangzhou net');
 var hz = { lat: 30.27, lon: 120.15, heading: 90, crs: 'GCJ-02' };

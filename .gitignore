@@ -6,7 +6,8 @@ dist/
 # Offline map extract and caches — never publish
 data/roads/_fetch_cache/
 data/roads/tiles/
-data/roads/index.json
+data/roads/chunks/
+data/roads/index.v1.json
 data/someip_gnss_extract.txt
 **/*.osm.pbf
 **/*.pbf

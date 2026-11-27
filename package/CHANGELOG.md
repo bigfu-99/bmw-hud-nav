@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.4.3 — 2026-11-28
+
+- Fixed `E_APP_MANAGER_MAX_DISK_USAGE_EXCEEDED` on the head unit. The
+  2.4.2 pack kept all 191,037 roads as 3,474 small uncompressed JSON
+  tiles (~38.5 MB logical, and well over 50 MB once each file is rounded
+  to a 4 KB flash block), which overflowed the OAP app disk quota.
+- The same road net is now stored as 208 gzip `0.25°` chunks with
+  integer-delta coordinates (`×1e5`, `zlib` level 9). After install the
+  pack is about 4.7 MB of 4 KB blocks — roughly an 8–10× shrink — and
+  the file count drops from thousands to a few hundred. `road_store.js`
+  gunzips a chunk on demand and still caches only the overlapping
+  `0.05°` subtiles (LRU 20) so heap stays low.
+- Install packaging from 2.4.2 is unchanged: empty `npm-shrinkwrap.json`
+  in `files[]`, tiles live inside `package/data/`. Map coverage, native
+  car GPS, Auto location and CarPlay green-line inference are unchanged.
+
+
 ## 2.4.2 — 2026-11-28
 
 - Fixed head-unit install: `NpmPackageManager::installDependencies` failed

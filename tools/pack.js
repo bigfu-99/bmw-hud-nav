@@ -14,7 +14,7 @@ var cp = require('child_process');
 var os = require('os');
 
 var ROOT = path.join(__dirname, '..');
-var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@2.4.2.tgz');
+var OUT = path.join(ROOT, 'dist', 'bmw_hud_nav@2.4.3.tgz');
 var SKIP_DATA = {
     _fetch_cache: true,
     '.git': true,
@@ -38,6 +38,7 @@ var INCLUDE = [
 function skipName(name) {
     if (name === '.DS_Store' || name.indexOf('._') === 0) return true;
     if (SKIP_DATA[name]) return true;
+    if (name === 'tiles' || name === 'index.v1.json') return true;
     if (name.indexOf('.osm.pbf') >= 0) return true;
     return false;
 }
@@ -136,6 +137,25 @@ function ustar(name, data, mtime) {
     return Buffer.concat([buf, data, Buffer.alloc(pad)]);
 }
 
+
+function measureDu(dir) {
+    var logical = 0;
+    var blocks = 0;
+    var files = 0;
+    (function walk(d) {
+        fs.readdirSync(d).forEach(function (name) {
+            if (name === '.DS_Store' || name.indexOf('._') === 0) return;
+            var p = path.join(d, name);
+            var st = fs.lstatSync(p);
+            if (st.isDirectory()) { walk(p); return; }
+            files += 1;
+            logical += st.size;
+            blocks += Math.ceil(st.size / 4096) * 4096;
+        });
+    }(dir));
+    return { logical: logical, blocks: blocks, files: files };
+}
+
 function validateSourceList(files) {
     var need = [
         'mgu-app.json',
@@ -143,11 +163,20 @@ function validateSourceList(files) {
         'package/npm-shrinkwrap.json',
         'package/data/roads/index.json',
         'package/data/car_gps.json',
+        'package/npm-shrinkwrap.json',
         'src/hud_nav_app.js'
     ];
     need.forEach(function (n) {
         if (files.indexOf(n) < 0) throw new Error('source tgz missing ' + n);
     });
+    var chunkFiles = files.filter(function (n) { return n.indexOf('package/data/roads/chunks/') === 0; });
+    if (chunkFiles.length < 50) throw new Error('source tgz has too few chunks: ' + chunkFiles.length);
+    if (files.some(function (n) { return n.indexOf('package/data/roads/tiles/') === 0; })) {
+        throw new Error('source tgz must not include uncompressed tiles/');
+    }
+    if (files.some(function (n) { return n.indexOf('index.v1.json') >= 0; })) {
+        throw new Error('source tgz must not include index.v1.json');
+    }
     files.forEach(function (n) {
         if (n === 'data' || n.indexOf('data/') === 0) {
             throw new Error('root-level data/ must not be packed; use package/data/: ' + n);
@@ -167,7 +196,7 @@ function validateAfterBuild(srcTgz) {
         if (pkg.name !== mgu.id || pkg.version !== mgu.version) {
             throw new Error('mgu-app.json / package.json version mismatch');
         }
-        if (pkg.version !== '2.4.2') throw new Error('expected version 2.4.2, got ' + pkg.version);
+        if (pkg.version !== '2.4.3') throw new Error('expected version 2.4.2, got ' + pkg.version);
         var wrap = JSON.parse(fs.readFileSync(path.join(tmp, mgu.tree, 'npm-shrinkwrap.json'), 'utf8'));
         if (wrap.lockfileVersion !== 1) throw new Error('shrinkwrap lockfileVersion');
         if (!wrap.dependencies || Object.keys(wrap.dependencies).length !== 0) {
@@ -203,7 +232,7 @@ function validateAfterBuild(srcTgz) {
         mkdirp(path.join(work, 'javascript'));
         fs.writeFileSync(path.join(work, 'javascript', 'app.js'), 'module.exports = {};\n');
         fs.writeFileSync(path.join(work, 'javascript', 'runner.js'), 'require("./app.js");\n');
-        fs.writeFileSync(path.join(work, 'javascript', 'build.json'), '{"name":"bmw_hud_nav","version":"2.4.2"}\n');
+        fs.writeFileSync(path.join(work, 'javascript', 'build.json'), '{"name":"bmw_hud_nav","version":"2.4.3"}\n');
         pkg.files.forEach(function (entry) {
             var full = path.join(work, entry);
             if (!fs.existsSync(full)) {
@@ -231,7 +260,22 @@ function validateAfterBuild(srcTgz) {
             if (listing.indexOf('package.json') < 0) {
                 throw new Error('built tgz has no root package.json');
             }
-            console.log('official oap_pack simulation ok: ' + packed.length + ' files, shrinkwrap + data + javascript present, flat layout');
+            if (listing.some(function (n) { return n.indexOf('data/roads/tiles/') === 0; })) {
+                throw new Error('built tgz still contains uncompressed data/roads/tiles');
+            }
+            var chunkN = listing.filter(function (n) { return n.indexOf('data/roads/chunks/') === 0 && /\.json\.gz$/.test(n); }).length;
+            if (chunkN < 50) throw new Error('built tgz has too few gzip chunks: ' + chunkN);
+            var builtDir = path.join(tmp, 'built-unpacked');
+            mkdirp(builtDir);
+            cp.execFileSync('tar', ['-xzf', built, '-C', builtDir], { stdio: 'pipe' });
+            var du = measureDu(builtDir);
+            console.log('official oap_pack simulation ok: ' + packed.length + ' files, ' +
+                chunkN + ' gzip chunks, shrinkwrap + data + javascript present, flat layout');
+            console.log('built unpack logical ' + du.logical + ' B (' + (du.logical / 1048576).toFixed(2) +
+                ' MB), 4k-du ' + du.blocks + ' B (' + (du.blocks / 1048576).toFixed(2) + ' MB), files ' + du.files);
+            if (du.blocks > 8 * 1048576) {
+                throw new Error('built 4k disk usage ' + du.blocks + ' exceeds 8 MB quota target');
+            }
         } else {
             console.log('official oap_pack.js not found, skipped pack() simulation (files[] still checked)');
         }
