@@ -124,7 +124,7 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var ver = (this._packageJson && this._packageJson.version) || '2.4.6';
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.7';
         try {
             var loaded = settings.load(this);
             this._values = loaded.values;

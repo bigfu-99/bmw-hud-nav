@@ -48,7 +48,7 @@ fs.writeFileSync(path.join(stubRoot, 'core', 'OnlineApp.js'), [
     "        super();",
     "        this.rhmiApplication = null;",
     "        this.startReason = 'ENTRY_POINT';",
-    "        this._packageJson = { version: '2.4.6', name: 'bmw_hud_nav' };",
+    "        this._packageJson = { version: '2.4.7', name: 'bmw_hud_nav' };",
     "        this.appDescription = { application: { entryPoints: [{ uuid: '" + ENTRY_UUID + "', name: 'bmw_hud_nav' }] } };",
     "        this._lastUuid = '" + ENTRY_UUID + "';",
     "        this._initCalls = 0;",

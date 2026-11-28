@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.4.7 — 2026-11-28
+
+- Fixed the GLES2 viewport bug that cropped the 3D road net on the real
+  HUD to a faint sliver: `ROAD_FS` / `GLOW_FS` no longer compute UV from
+  `gl_FragCoord / u_res`. The vertex shader outputs `varying vec3 v_clip
+  = gl_Position.xyw`, and the fragment shader computes
+  `uv = (v_clip.xy / max(v_clip.z, 1e-4)) * 0.5 + 0.5`. Dividing in the
+  FS (with a `1e-4` mediump-safe floor, not `1e-6`) keeps perspective
+  interpolation correct and avoids discarding the near end of a triangle
+  that crosses `w = 0`. The unused `u_res` uniform / IPC is gone.
+  Fades stay correct wherever cluster-render places the layer (default
+  `x=100, y=90, 420×220` on the 800×480 HUD).
+- Optical HUD visual hierarchy: background roads are mid grey
+  `rgb(115, 128, 142)` (links one step darker) at 1.45 px, and the
+  highlighted route is a saturated low-R green `#10F078` at 1.8× that
+  width so it stays distinct after additive compositing on a daytime
+  sky. The self-car chevron is ~30% larger; the invisible black outline
+  is gone, replaced by a 4–6 px transparent gap between the tip and the
+  start of the green line. Turn-badge `120m` is lowered 5 px with a 4 px
+  gap between the number and the unit (HUD atlas remains ASCII). Isolated
+  short road fragments are dropped and the far / right fade is tighter.
+- Demo route tagging: `setRoute(..., { source: 'demo' })` and any route
+  name starting with `demo-` is a demo route, not a 6-hour manual lock.
+  Leaving Demo mode restores `auto` / car / phone inference, clears the
+  demo route and leftover `_demoSample`, and resets smoothing to 0.065.
+  The Demo turn badge is derived from the green line ahead, so a right-
+  turn `120m` icon only appears when the path actually bends right.
+- In-car Demo mode now starts on real Hangzhou roads (Fengqi Rd /
+  Zhonghe Elevated, east of West Lake) instead of a synthetic
+  interchange stamped on Shanghai.
+
+
 ## 2.4.6 — 2026-11-28
 
 - Settings page and every RHMI locale (including English fallbacks) are now

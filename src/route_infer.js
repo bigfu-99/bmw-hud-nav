@@ -506,7 +506,8 @@ function isFreshManual(location, now, maxAgeMs) {
     if (typeof location.isManualRoute === 'function') return location.isManualRoute(now, maxAgeMs);
     var route = location.route && location.route();
     if (!route || !route.length) return false;
-    if ((location.routeName && location.routeName()) === 'demo-main') return false;
+    var rname = location.routeName && location.routeName();
+    if (typeof rname === 'string' && rname.indexOf('demo-') === 0) return false;
     var ts = location.routeTs ? location.routeTs() : 0;
     var age = (now || Date.now()) - ts;
     return age >= 0 && age < (maxAgeMs != null ? maxAgeMs : 6 * 3600 * 1000);

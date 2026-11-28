@@ -27,11 +27,13 @@ var ROAD_VS =
     'varying float v_edge;\n' +
     'varying float v_fade;\n' +
     'varying vec4 v_color;\n' +
+    'varying vec3 v_clip;\n' +
     'void main() {\n' +
     '    v_edge = a_texcoord.x;\n' +
     '    v_fade = a_texcoord.y;\n' +
     '    v_color = a_color;\n' +
     '    gl_Position = u_mvp * vec4(a_position, 1.0);\n' +
+    '    v_clip = gl_Position.xyw;\n' +
     '}\n';
 
 var ROAD_FS =
@@ -41,21 +43,21 @@ var ROAD_FS =
     '#else\n' +
     'precision mediump float;\n' +
     '#endif\n' +
-    'uniform vec2 u_res;\n' +
     'varying float v_edge;\n' +
     'varying float v_fade;\n' +
     'varying vec4 v_color;\n' +
+    'varying vec3 v_clip;\n' +
     'void main() {\n' +
     '    float e = abs(v_edge);\n' +
     '    float aa = 1.0 - smoothstep(0.48, 1.0, e);\n' +
     '    aa *= aa * (3.0 - 2.0 * aa);\n' +
-    '    vec2 uv = vec2(gl_FragCoord.x / u_res.x, gl_FragCoord.y / u_res.y);\n' +
-    '    vec2 c = uv - vec2(0.40, 0.40);\n' +
-    '    c.x *= 1.15;\n' +
-    '    float vig = 1.0 - smoothstep(0.34, 0.66, length(c));\n' +
-    '    float rightFade = 1.0 - smoothstep(0.58, 0.80, uv.x);\n' +
-    '    float topFade = 1.0 - smoothstep(0.86, 0.995, uv.y);\n' +
-    '    float botFade = smoothstep(0.015, 0.10, uv.y);\n' +
+    '    vec2 uv = (v_clip.xy / max(v_clip.z, 1e-4)) * 0.5 + vec2(0.5, 0.5);\n' +
+    '    vec2 c = uv - vec2(0.42, 0.38);\n' +
+    '    c.x *= 1.08;\n' +
+    '    float vig = 1.0 - smoothstep(0.55, 0.98, length(c));\n' +
+    '    float rightFade = 1.0 - smoothstep(0.80, 0.96, uv.x);\n' +
+    '    float topFade = 1.0 - smoothstep(0.93, 1.0, uv.y);\n' +
+    '    float botFade = smoothstep(0.0, 0.04, uv.y);\n' +
     '    float a = v_color.a * v_fade * aa * vig * rightFade * topFade * botFade;\n' +
     '    if (a < 0.012) discard;\n' +
     '    gl_FragColor = vec4(v_color.rgb, a);\n' +
@@ -68,21 +70,21 @@ var GLOW_FS =
     '#else\n' +
     'precision mediump float;\n' +
     '#endif\n' +
-    'uniform vec2 u_res;\n' +
     'varying float v_edge;\n' +
     'varying float v_fade;\n' +
     'varying vec4 v_color;\n' +
+    'varying vec3 v_clip;\n' +
     'void main() {\n' +
     '    float e = abs(v_edge);\n' +
     '    float halo = 1.0 - smoothstep(0.22, 1.0, e);\n' +
     '    halo = halo * halo;\n' +
-    '    vec2 uv = vec2(gl_FragCoord.x / u_res.x, gl_FragCoord.y / u_res.y);\n' +
-    '    vec2 c = uv - vec2(0.40, 0.40);\n' +
-    '    c.x *= 1.15;\n' +
-    '    float vig = 1.0 - smoothstep(0.34, 0.66, length(c));\n' +
-    '    float rightFade = 1.0 - smoothstep(0.58, 0.80, uv.x);\n' +
-    '    float topFade = 1.0 - smoothstep(0.86, 0.995, uv.y);\n' +
-    '    float botFade = smoothstep(0.015, 0.10, uv.y);\n' +
+    '    vec2 uv = (v_clip.xy / max(v_clip.z, 1e-4)) * 0.5 + vec2(0.5, 0.5);\n' +
+    '    vec2 c = uv - vec2(0.42, 0.38);\n' +
+    '    c.x *= 1.08;\n' +
+    '    float vig = 1.0 - smoothstep(0.55, 0.98, length(c));\n' +
+    '    float rightFade = 1.0 - smoothstep(0.80, 0.96, uv.x);\n' +
+    '    float topFade = 1.0 - smoothstep(0.93, 1.0, uv.y);\n' +
+    '    float botFade = smoothstep(0.0, 0.04, uv.y);\n' +
     '    float a = v_color.a * v_fade * halo * vig * rightFade * topFade * botFade;\n' +
     '    if (a < 0.01) discard;\n' +
     '    gl_FragColor = vec4(v_color.rgb, a);\n' +
@@ -140,13 +142,24 @@ var DEFAULT_CAMERA = {
 var MESH_W = 420;
 var MESH_H = 220;
 
-var GREY = { r: 166 / 255, g: 172 / 255, b: 180 / 255, a: 0.92 };
-var GREY_LINK = { r: 150 / 255, g: 156 / 255, b: 164 / 255, a: 0.80 };
-var GREY_TAIL = { r: 168 / 255, g: 174 / 255, b: 182 / 255, a: 0.72 };
+/* Mid grey so the net sits as spatial background on an additive optical HUD
+   (black = transparent). rgb(115,128,142); links one step darker. The
+   highlighted route is a saturated low-R green #10F078 that stays distinct
+   after additive compositing on a daytime sky. */
+var GREY = { r: 115 / 255, g: 128 / 255, b: 142 / 255, a: 0.88 };
+var GREY_LINK = { r: 92 / 255, g: 104 / 255, b: 116 / 255, a: 0.78 };
+var GREY_TAIL = { r: 100 / 255, g: 112 / 255, b: 124 / 255, a: 0.55 };
 var STROKE = { r: 0, g: 0, b: 0, a: 0.94 };
 var UNDERLAY = { r: 0, g: 0, b: 0, a: 0.94 };
-var GLOW = { r: 0x1E / 255, g: 0xD6 / 255, b: 0x82 / 255, a: 0.26 };
-var CORE = { r: 0x42 / 255, g: 0xE8 / 255, b: 0x90 / 255, a: 0.98 };
+var GLOW = { r: 0x00 / 255, g: 0xE8 / 255, b: 0x6C / 255, a: 0.30 };
+var CORE = { r: 0x10 / 255, g: 0xF0 / 255, b: 0x78 / 255, a: 1 };
+var ROAD_MIN_PX = 1.45;
+var ROUTE_MIN_PX = 2.6;
+var ROUTE_GLOW_MIN_PX = 3.4;
+var MIN_ROAD_PART_M = 32;
+/* Metres ahead of the car origin where the green line may start: enlarged
+   chevron tip (~3.2 m) plus a 4–6 px optical gap (~0.7–1.0 m). */
+var ROUTE_START_AHEAD = 4.2;
 
 var HIGH_Y = 3.0;
 var SNAP_ROUTE_M = 25;
@@ -190,7 +203,7 @@ function fadeAt(x, z, opt) {
     var fb = smoothstep(-back, -back + 26, ahead);
     var fs = smoothstep(side, side - sFade, Math.abs(x));
     var radial = Math.sqrt(x * x + ahead * ahead);
-    var fr = 1 - smoothstep(aMax * 0.86, aMax * 1.02, radial);
+    var fr = 1 - smoothstep(aMax * 0.78, aMax * 0.98, radial);
     return fa * fb * fs * fr;
 }
 
@@ -444,10 +457,10 @@ function appendRibbon(geom, pts, halfW, color, opt) {
 
 function visualWidth(road) {
     var cls = (road && road.class) || '';
-    if (cls === 'motorway' || cls === 'trunk') return 1.55;
-    if (cls === 'roundabout' || cls === 'primary') return 1.28;
-    if (/link|ramp/.test(cls)) return 1.12;
-    return 0.95;
+    if (cls === 'motorway' || cls === 'trunk') return 1.28;
+    if (cls === 'roundabout' || cls === 'primary') return 1.08;
+    if (/link|ramp/.test(cls)) return 0.90;
+    return 0.78;
 }
 
 function classRank(cls) {
@@ -463,7 +476,7 @@ function classRank(cls) {
 function roadColor(road) {
     var cls = (road && road.class) || '';
     if (cls === 'motorway' || cls === 'trunk') {
-        return { r: 172 / 255, g: 178 / 255, b: 186 / 255, a: 0.94 };
+        return { r: 128 / 255, g: 138 / 255, b: 150 / 255, a: 0.90 };
     }
     if (/link|ramp|service|residential/.test(cls)) return GREY_LINK;
     return GREY;
@@ -847,6 +860,59 @@ function insertSnapPoint(pts) {
     return out;
 }
 
+function partLength(pts) {
+    var n = 0;
+    var i;
+    if (!pts || pts.length < 2) return 0;
+    for (i = 1; i < pts.length; i++) {
+        var dx = pts[i].x - pts[i - 1].x;
+        var dz = pts[i].z - pts[i - 1].z;
+        var dy = (pts[i].y || 0) - (pts[i - 1].y || 0);
+        n += Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    return n;
+}
+
+function keepRoadPart(pts) {
+    var len = partLength(pts);
+    if (len < MIN_ROAD_PART_M) return false;
+    var i, sx = 0, sa = 0, n = pts.length;
+    for (i = 0; i < n; i++) {
+        sx += pts[i].x;
+        sa += -pts[i].z;
+    }
+    var mx = sx / n;
+    var ma = sa / n;
+    /* Far-right / far-ahead ribbons collapse to isolated hairlines after
+       perspective and the top/right fade, regardless of 3D length. */
+    if (mx > 70 && ma > 200) return false;
+    if (mx > 110 && ma > 150) return false;
+    if (len < 90 && ma > 180 && mx > 50) return false;
+    return true;
+}
+
+function cutAheadOfCar(pts, minAhead) {
+    if (!pts || pts.length < 2) return pts || [];
+    var out = [];
+    var i;
+    for (i = 0; i < pts.length; i++) {
+        var a = -pts[i].z;
+        if (a >= minAhead) {
+            if (i > 0 && -pts[i - 1].z < minAhead) {
+                var a0 = -pts[i - 1].z;
+                var t = (minAhead - a0) / (a - a0);
+                out.push({
+                    x: lerp(pts[i - 1].x, pts[i].x, t),
+                    y: lerp(pts[i - 1].y || 0, pts[i].y || 0, t),
+                    z: -minAhead,
+                });
+            }
+            out.push(pts[i]);
+        }
+    }
+    return out;
+}
+
 function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
     var half = visualWidth(road) * 0.5;
     var color = roadColor(road);
@@ -858,7 +924,7 @@ function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
         sideFade: windowOpt.sideFade,
         cam: windowOpt.cam,
         vh: windowOpt.vh,
-        minPx: 1.1,
+        minPx: ROAD_MIN_PX,
     };
     var pts = schematic.beautifyCar(road.pts || [], schematic.defaultsForClass(road.class));
     var clipped = clipWindow(pts, windowOpt);
@@ -869,6 +935,7 @@ function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
             : [clipped[i]];
         for (j = 0; j < chunks.length; j++) {
             if (chunks[j].length < 2) continue;
+            if (!keepRoadPart(chunks[j])) continue;
             var split = splitHighLow(chunks[j], HIGH_Y);
             var k;
             for (k = 0; k < split.low.length; k++) {
@@ -884,7 +951,7 @@ function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
                     yBias: -0.10,
                     cam: windowOpt.cam,
                     vh: windowOpt.vh,
-                    minPx: 1.1,
+                    minPx: ROAD_MIN_PX,
                     padPx: 2.4,
                 };
                 appendRibbon(strokeG, split.high[k], half, STROKE, strokeOpt);
@@ -912,6 +979,7 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
     if (!routePts || routePts.length < 2) return;
     var pts = schematic.beautifyCar(routePts, { simplify: 3, radius: 26, spacing: 4, minAngle: 6 });
     pts = trimRoute(pts, opt);
+    pts = cutAheadOfCar(pts, ROUTE_START_AHEAD);
     if (pts.length < 2) return;
     var parts = splitByAhead(pts, -0.9);
     var i;
@@ -927,7 +995,7 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         nearScale: 1.5,
         nearDist: 70,
         padPx: 2.6,
-        minPx: 3.2,
+        minPx: ROUTE_GLOW_MIN_PX,
     };
     var glowOpt = {
         ahead: opt.ahead,
@@ -940,7 +1008,7 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         vh: opt.vh,
         nearScale: 1.35,
         nearDist: 70,
-        minPx: 2.6,
+        minPx: ROUTE_GLOW_MIN_PX,
     };
     var coreOpt = {
         ahead: opt.ahead,
@@ -953,7 +1021,7 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         vh: opt.vh,
         nearScale: 1.5,
         nearDist: 70,
-        minPx: 1.8,
+        minPx: ROUTE_MIN_PX,
     };
     var tailOpt = {
         ahead: 10,
@@ -967,9 +1035,9 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         minPx: 1.1,
     };
     for (i = 0; i < parts.ahead.length; i++) {
-        appendRibbon(underG, parts.ahead[i], 0.82, UNDERLAY, underOpt);
-        appendRibbon(glowG, parts.ahead[i], 1.55, GLOW, glowOpt);
-        appendRibbon(coreG, parts.ahead[i], 0.82, CORE, coreOpt);
+        appendRibbon(underG, parts.ahead[i], 1.10, UNDERLAY, underOpt);
+        appendRibbon(glowG, parts.ahead[i], 1.85, GLOW, glowOpt);
+        appendRibbon(coreG, parts.ahead[i], 1.15, CORE, coreOpt);
     }
     for (i = 0; i < parts.behind.length; i++) {
         appendRibbon(underG, parts.behind[i], 0.78, GREY_TAIL, tailOpt);
@@ -991,27 +1059,19 @@ function carGeom() {
             g.indices.push(i0, i0 + i, i0 + i + 1);
         }
     }
-    /* Concave-base nav chevron: tip ahead (-z), notch at the stern.
-       Outline first (slightly larger, lower), then the white body. */
-    /* World length/width ~ 1.35 so the on-screen chevron stays elongated
-       after the steeper chase camera foreshortens -z. */
-    var outline = [
-        [0, -2.72],
-        [-1.38, 0.62],
-        [-0.34, 1.72],
-        [0.34, 1.72],
-        [1.38, 0.62],
-    ];
+    /* Concave-base nav chevron, enlarged ~30%. No dark outline: on an
+       additive optical HUD black is transparent, so separation from the
+       green line comes from a 4–6 px optical gap (see ROUTE_START_AHEAD). */
+    var S = 1.30;
     var body = [
-        [0, -2.48],
-        [-1.18, 0.52],
-        [-0.36, 1.48],
-        [0.36, 1.48],
-        [1.18, 0.52],
+        [0, -2.48 * S],
+        [-1.18 * S, 0.52 * S],
+        [-0.36 * S, 1.48 * S],
+        [0.36 * S, 1.48 * S],
+        [1.18 * S, 0.52 * S],
     ];
-    poly(outline, 0.22, 0.02, 0.03, 0.04, 1);
     poly(body, 0.52, 1, 1, 1, 1);
-    poly([[0, -1.85], [-0.36, 0.22], [0.36, 0.22]], 0.70, 0.94, 0.96, 0.98, 1);
+    poly([[0, -1.85 * S], [-0.36 * S, 0.22 * S], [0.36 * S, 0.22 * S]], 0.70, 0.94, 0.96, 0.98, 1);
     return g;
 }
 
@@ -1042,6 +1102,7 @@ function buildScene(roads, routePts, opt) {
         sideFade: opt.sideFade != null ? opt.sideFade : 120,
         cam: opt.cam || DEFAULT_CAMERA,
         vh: opt.vh || MESH_H,
+        minPx: ROAD_MIN_PX,
     };
     var aligned = opt.skipAlign ? { roads: roads || [], route: routePts || [], snap: { snapped: false } }
         : alignWorld(roads || [], routePts || []);
@@ -1186,16 +1247,35 @@ function cameraWithDelta(base, dx, dy, dz, dHeading) {
 
 /* ---------- Software rasterizer (same fade / edge AA as the shaders) ---------- */
 
-function screenVignette(sx, sy, w, h) {
-    var uvx = sx / w;
-    var uvy = 1 - sy / h;
-    var cx = (uvx - 0.40) * 1.15;
-    var cy = uvy - 0.40;
-    var vig = 1 - smoothstep(0.34, 0.66, Math.sqrt(cx * cx + cy * cy));
-    var rightFade = 1 - smoothstep(0.58, 0.80, uvx);
-    var topFade = 1 - smoothstep(0.86, 0.995, uvy);
-    var botFade = smoothstep(0.015, 0.10, uvy);
+function clipToLayerUv(clipX, clipY, clipW) {
+    var w = clipW > 1e-4 ? clipW : 1e-4;
+    return { x: clipX / w * 0.5 + 0.5, y: clipY / w * 0.5 + 0.5 };
+}
+
+/**
+ * cluster-render places a mesh layer in a viewport whose origin is the
+ * window's lower-left (PROTOCOL / RAMSES setViewport). Layer UV from
+ * clip-space v_clip (xy / max(w, 1e-4)) is local to that viewport.
+ */
+function layerUvFromViewport(fragX, fragY, vp) {
+    return {
+        x: (fragX - vp.x) / vp.w,
+        y: (fragY - vp.y) / vp.h,
+    };
+}
+
+function screenFade(uvx, uvy) {
+    var cx = (uvx - 0.42) * 1.08;
+    var cy = uvy - 0.38;
+    var vig = 1 - smoothstep(0.55, 0.98, Math.sqrt(cx * cx + cy * cy));
+    var rightFade = 1 - smoothstep(0.80, 0.96, uvx);
+    var topFade = 1 - smoothstep(0.93, 1.0, uvy);
+    var botFade = smoothstep(0.0, 0.04, uvy);
     return vig * rightFade * topFade * botFade;
+}
+
+function screenVignette(sx, sy, w, h) {
+    return screenFade(sx / w, 1 - sy / h);
 }
 
 function shadeRoad(edge, fade, cr, cg, cb, ca, glow) {
@@ -1409,8 +1489,12 @@ module.exports = {
     MESH_W: MESH_W,
     MESH_H: MESH_H,
     GREY: GREY,
+    GREY_LINK: GREY_LINK,
     GLOW: GLOW,
     CORE: CORE,
+    ROAD_MIN_PX: ROAD_MIN_PX,
+    ROUTE_MIN_PX: ROUTE_MIN_PX,
+    ROUTE_START_AHEAD: ROUTE_START_AHEAD,
     buildScene: buildScene,
     carGeom: carGeom,
     vertexCount: vertexCount,
@@ -1422,6 +1506,10 @@ module.exports = {
     rasterize: rasterize,
     partLook: partLook,
     fadeAt: fadeAt,
+    screenFade: screenFade,
+    screenVignette: screenVignette,
+    clipToLayerUv: clipToLayerUv,
+    layerUvFromViewport: layerUvFromViewport,
     appendRibbon: appendRibbon,
     resample: resample,
     chaikin: chaikin,

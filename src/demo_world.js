@@ -9,8 +9,12 @@ var coords = require('./coords.js');
 var schematic = require('./schematic.js');
 var followCam = require('./follow_cam.js');
 
-var ORIGIN_LAT = 31.230416;
-var ORIGIN_LON = 121.473701;
+/* Hangzhou, east of West Lake near Fengqi Rd / Zhonghe Elevated (GCJ-02).
+   The built-in interchange is still authored in metres around this origin
+   for unit tests; the in-car Demo mode prefers a live route on the real
+   Zhejiang pack (see prepareLiveDemo). */
+var ORIGIN_LAT = 30.2640;
+var ORIGIN_LON = 120.1690;
 
 function metresToGcj(east, north) {
     var m = coords.metresPerDeg(ORIGIN_LAT);
@@ -536,6 +540,371 @@ function viewPose(name) {
     return p;
 }
 
+/**
+ * Build a demonstration drive on the real Hangzhou offline roads.
+ * Returns { ok, pose, routePts, motionPath, roadName, roadCount } or { ok:false }.
+ */
+function classScore(cls, name) {
+    var c = cls || '';
+    var n = name || '';
+    var s = 0;
+    if (/中河|文一|莫干山|环城|延安|体育场|凤起|湖滨|解放/.test(n)) s += 80;
+    if (/motorway/.test(c) && !/link/.test(c)) s += 50;
+    else if (/trunk/.test(c) && !/link/.test(c)) s += 40;
+    else if (/primary/.test(c) && !/link/.test(c)) s += 30;
+    else if (/secondary/.test(c)) s += 18;
+    else if (/tertiary/.test(c)) s += 8;
+    else s += 3;
+    return s;
+}
+
+function polyLen(pts) {
+    var n = 0, i;
+    if (!pts) return 0;
+    for (i = 1; i < pts.length; i++) {
+        var dx = pts[i].x - pts[i - 1].x;
+        var dz = pts[i].z - pts[i - 1].z;
+        n += Math.sqrt(dx * dx + dz * dz);
+    }
+    return n;
+}
+
+function projectOnPts(pts) {
+    var best = null, i;
+    for (i = 0; i < pts.length - 1; i++) {
+        var ax = pts[i].x, az = pts[i].z;
+        var bx = pts[i + 1].x - ax, bz = pts[i + 1].z - az;
+        var denom = bx * bx + bz * bz;
+        var t = denom > 1e-8 ? (-ax * bx + -az * bz) / denom : 0;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        var px = ax + bx * t, pz = az + bz * t;
+        var d = Math.sqrt(px * px + pz * pz);
+        if (!best || d < best.d) best = { i: i, t: t, x: px, z: pz, d: d };
+    }
+    return best;
+}
+
+function walkLocal(pts, hit, behind, ahead) {
+    var segs = [];
+    var i;
+    for (i = 0; i < pts.length - 1; i++) {
+        var dx = pts[i + 1].x - pts[i].x;
+        var dz = pts[i + 1].z - pts[i].z;
+        segs.push(Math.sqrt(dx * dx + dz * dz));
+    }
+    var along = 0;
+    for (i = 0; i < hit.i; i++) along += segs[i];
+    along += segs[hit.i] * hit.t;
+    var start = along - (behind || 80);
+    var end = along + (ahead || 1100);
+    if (start < 0) start = 0;
+    var total = 0;
+    for (i = 0; i < segs.length; i++) total += segs[i];
+    if (end > total) end = total;
+    if (end - start < 250) {
+        start = Math.max(0, total * 0.05);
+        end = Math.min(total, start + 1100);
+    }
+    var out = [];
+    var acc = 0;
+    function pushAt(dist) {
+        var a = 0, k;
+        for (k = 0; k < segs.length; k++) {
+            if (a + segs[k] >= dist || k === segs.length - 1) {
+                var u = segs[k] > 1e-6 ? (dist - a) / segs[k] : 0;
+                if (u < 0) u = 0;
+                if (u > 1) u = 1;
+                out.push({
+                    x: pts[k].x + (pts[k + 1].x - pts[k].x) * u,
+                    y: (pts[k].y || 0) + ((pts[k + 1].y || 0) - (pts[k].y || 0)) * u,
+                    z: pts[k].z + (pts[k + 1].z - pts[k].z) * u,
+                });
+                return;
+            }
+            a += segs[k];
+        }
+    }
+    pushAt(start);
+    acc = 0;
+    for (i = 0; i < segs.length; i++) {
+        acc += segs[i];
+        if (acc > start && acc < end) out.push(pts[i + 1]);
+    }
+    pushAt(end);
+    return out;
+}
+
+function densifyLocal(pts, spacing) {
+    spacing = spacing || 22;
+    if (!pts || pts.length < 2) return pts || [];
+    var out = [{ x: pts[0].x, y: pts[0].y || 0, z: pts[0].z }];
+    var i, k;
+    for (i = 0; i < pts.length - 1; i++) {
+        var dx = pts[i + 1].x - pts[i].x;
+        var dy = (pts[i + 1].y || 0) - (pts[i].y || 0);
+        var dz = pts[i + 1].z - pts[i].z;
+        var len = Math.sqrt(dx * dx + dz * dz);
+        var n = Math.max(1, Math.round(len / spacing));
+        for (k = 1; k <= n; k++) {
+            var u = k / n;
+            out.push({
+                x: pts[i].x + dx * u,
+                y: (pts[i].y || 0) + dy * u,
+                z: pts[i].z + dz * u,
+            });
+        }
+    }
+    return out;
+}
+
+function localToGcj(pts, origin, heading) {
+    var frame = coords.localFrame(origin.lat, origin.lon);
+    var out = [];
+    var i;
+    for (i = 0; i < pts.length; i++) {
+        var en = coords.fromCar(pts[i].x, pts[i].z, heading || 0);
+        var g = frame.fromEastNorth(en.east, en.north);
+        out.push({ lat: g.lat, lon: g.lon });
+    }
+    return out;
+}
+
+function compassAlong(a, b) {
+    var m = coords.metresPerDeg(a.lat);
+    var east = (b.lon - a.lon) * m.lon;
+    var north = (b.lat - a.lat) * m.lat;
+    var deg = Math.atan2(east, north) * 180 / Math.PI;
+    return coords.wrapHeading(deg);
+}
+
+function sampleGcjPath(route, samples, speed0, speed1) {
+    var n = samples || 600;
+    if (!route || route.length < 2) return [];
+    var i;
+    var segs = [];
+    var total = 0;
+    for (i = 0; i < route.length - 1; i++) {
+        var m = coords.metresPerDeg(route[i].lat);
+        var de = (route[i + 1].lon - route[i].lon) * m.lon;
+        var dn = (route[i + 1].lat - route[i].lat) * m.lat;
+        var d = Math.sqrt(de * de + dn * dn);
+        segs.push(d);
+        total += d;
+    }
+    if (total < 1) total = 1;
+    var out = [];
+    var look = 34;
+    function at(dist) {
+        if (dist < 0) dist = 0;
+        if (dist > total) dist = total;
+        var acc = 0, k;
+        for (k = 0; k < segs.length; k++) {
+            if (acc + segs[k] >= dist || k === segs.length - 1) {
+                var u = segs[k] > 1e-6 ? (dist - acc) / segs[k] : 0;
+                if (u < 0) u = 0;
+                if (u > 1) u = 1;
+                return {
+                    lat: route[k].lat + (route[k + 1].lat - route[k].lat) * u,
+                    lon: route[k].lon + (route[k + 1].lon - route[k].lon) * u,
+                };
+            }
+            acc += segs[k];
+        }
+        return route[route.length - 1];
+    }
+    for (i = 0; i < n; i++) {
+        var t = n <= 1 ? 0 : i / (n - 1);
+        var dist = t * total;
+        var p = at(dist);
+        var lookP = at(dist + look);
+        var h = compassAlong(p, lookP);
+        var spd = lerp(speed0 == null ? 16 : speed0, speed1 == null ? 14 : speed1, t);
+        out.push({
+            lat: p.lat,
+            lon: p.lon,
+            heading: h,
+            speed: spd,
+            ts: Date.now(),
+            source: 'demo',
+            crs: 'GCJ-02',
+            _t: t,
+            _along: dist,
+        });
+    }
+    return out;
+}
+
+function prepareLiveDemo(store, samples) {
+    var seed = {
+        lat: ORIGIN_LAT,
+        lon: ORIGIN_LON,
+        heading: 0,
+        speed: 16,
+        ts: Date.now(),
+        source: 'demo',
+        crs: 'GCJ-02',
+    };
+    if (!store || typeof store.query !== 'function') return { ok: false, reason: 'no-store' };
+    try {
+        if (store.ensureAround) store.ensureAround(seed);
+        var q = store.query(seed);
+        if (!q || !q.roads || q.roads.length < 5) {
+            return { ok: false, reason: 'few-roads', roadCount: q && q.count || 0 };
+        }
+        var best = null;
+        var i;
+        for (i = 0; i < q.roads.length; i++) {
+            var r = q.roads[i];
+            var score = classScore(r.class, r.name) * 10 + Math.min(polyLen(r.pts), 2500) / 15;
+            if (r.pts && r.pts.length >= 4 && (!best || score > best.score)) {
+                best = { score: score, road: r };
+            }
+        }
+        if (!best) return { ok: false, reason: 'no-candidate', roadCount: q.count };
+        var hit = projectOnPts(best.road.pts);
+        if (!hit) return { ok: false, reason: 'no-snap', roadCount: q.count };
+        var walked = densifyLocal(walkLocal(best.road.pts, hit, 80, 1200), 22);
+        if (walked.length < 8) return { ok: false, reason: 'short-path', roadCount: q.count };
+        var routePts = localToGcj(walked, seed, 0);
+        var path = sampleGcjPath(routePts, samples || 600, 16, 13);
+        if (path.length < 2) return { ok: false, reason: 'no-path', roadCount: q.count };
+        var pose = {
+            lat: path[0].lat,
+            lon: path[0].lon,
+            heading: path[0].heading,
+            speed: path[0].speed,
+            ts: Date.now(),
+            source: 'demo',
+            crs: 'GCJ-02',
+        };
+        return {
+            ok: true,
+            pose: pose,
+            routePts: routePts,
+            motionPath: path,
+            roadName: best.road.name || '',
+            roadClass: best.road.class || '',
+            roadCount: q.count,
+            origin: { lat: ORIGIN_LAT, lon: ORIGIN_LON },
+        };
+    } catch (e) {
+        return { ok: false, reason: (e && e.message) || String(e) };
+    }
+}
+function pointAlongRoute(route, hit, metres) {
+    if (!route || route.length < 2 || !hit) return null;
+    var i = hit.i;
+    var lat = hit.lat;
+    var lon = hit.lon;
+    var remaining = metres;
+    var travelled = 0;
+    var heading = hit.heading;
+    while (i < route.length - 1) {
+        var nxt = route[i + 1];
+        var d = coords.distanceGcj(lat, lon, nxt.lat, nxt.lon);
+        if (d < 1e-3) {
+            i++;
+            lat = nxt.lat;
+            lon = nxt.lon;
+            continue;
+        }
+        if (remaining <= d) {
+            var t = remaining / d;
+            return {
+                lat: lat + (nxt.lat - lat) * t,
+                lon: lon + (nxt.lon - lon) * t,
+                heading: coords.bearingGcj(lat, lon, nxt.lat, nxt.lon),
+                dist: travelled + remaining,
+                i: i,
+            };
+        }
+        heading = coords.bearingGcj(lat, lon, nxt.lat, nxt.lon);
+        remaining -= d;
+        travelled += d;
+        lat = nxt.lat;
+        lon = nxt.lon;
+        i++;
+    }
+    if (travelled < 1) return null;
+    return { lat: lat, lon: lon, heading: heading, dist: travelled, i: i, end: true };
+}
+
+function dirFromDelta(d) {
+    var abs = Math.abs(d);
+    if (abs >= 135) return d < 0 ? 'UTURN_LEFT' : 'UTURN_RIGHT';
+    if (abs >= 50) return d > 0 ? 'RIGHT' : 'LEFT';
+    if (abs >= 18) return d > 0 ? 'SLIGHT_RIGHT' : 'SLIGHT_LEFT';
+    return 'STRAIGHT_ON';
+}
+
+function isRightish(dir) {
+    return dir === 'RIGHT' || dir === 'SLIGHT_RIGHT' || dir === 'HIGHWAY_OUT_RIGHT';
+}
+
+function formatLookDist(metres) {
+    if (metres >= 1000) {
+        var km = metres / 1000;
+        var s = km >= 10 ? String(Math.round(km)) : (Math.round(km * 10) / 10).toFixed(1).replace(/\.0$/, '');
+        return { dist: s, unit: 'km' };
+    }
+    return { dist: String(Math.max(1, Math.round(metres))), unit: 'm' };
+}
+
+/**
+ * Derive a turn badge from the actual route ahead of `pose`, so the
+ * on-HUD arrow matches the green line (no canned right-turn when the
+ * path bends left).
+ */
+function maneuverFromRoute(route, pose, lookAheadM) {
+    lookAheadM = lookAheadM == null ? 120 : lookAheadM;
+    var fallback = formatLookDist(lookAheadM);
+    var straight = { kind: 'turn', dir: 'STRAIGHT_ON', dist: fallback.dist, unit: fallback.unit };
+    if (!route || route.length < 2 || !pose) return straight;
+    var hit = coords.projectOnGcjPolyline(pose.lat, pose.lon, route);
+    if (!hit) return straight;
+    var look;
+    var last = null;
+    for (look = 40; look <= 400; look += 10) {
+        var tgt = pointAlongRoute(route, hit, look);
+        if (!tgt) break;
+        last = tgt;
+        var d = coords.headingDelta(hit.heading, tgt.heading);
+        if (Math.abs(d) >= 18) {
+            var fd = formatLookDist(tgt.dist);
+            return { kind: 'turn', dir: dirFromDelta(d), dist: fd.dist, unit: fd.unit, delta: d };
+        }
+        if (tgt.end) break;
+    }
+    if (last && last.end) {
+        var fd2 = formatLookDist(last.dist);
+        var d2 = coords.headingDelta(hit.heading, last.heading);
+        return { kind: 'turn', dir: dirFromDelta(d2), dist: fd2.dist, unit: fd2.unit, delta: d2 };
+    }
+    return straight;
+}
+
+function findPoseWithTurn(route, motionPath, preferRight) {
+    if (!motionPath || !motionPath.length) return null;
+    var midI = Math.floor(motionPath.length * 0.35);
+    var mid = {
+        pose: motionPath[midI],
+        maneuver: maneuverFromRoute(route, motionPath[midI], 120),
+        index: midI,
+    };
+    if (!route || route.length < 2) return mid;
+    var i, rec, m, metres, loose = null, anyTurn = null;
+    for (i = 0; i < motionPath.length; i++) {
+        m = maneuverFromRoute(route, motionPath[i], 120);
+        rec = { pose: motionPath[i], maneuver: m, index: i };
+        metres = (m.unit === 'km' ? parseFloat(m.dist) * 1000 : parseFloat(m.dist)) || 0;
+        if (m.dir !== 'STRAIGHT_ON' && !anyTurn) anyTurn = rec;
+        if (preferRight && isRightish(m.dir) && metres >= 80 && metres <= 200) return rec;
+        if (preferRight && isRightish(m.dir) && !loose) loose = rec;
+    }
+    return loose || anyTurn || mid;
+}
+
 module.exports = {
     mainRouteMetres: mainRouteMetres,
     sCurveMetres: sCurveMetres,
@@ -554,4 +923,9 @@ module.exports = {
     routePts: routePts,
     scurveRoutePts: scurveRoutePts,
     routeFor: routeFor,
+    prepareLiveDemo: prepareLiveDemo,
+    sampleGcjPath: sampleGcjPath,
+    maneuverFromRoute: maneuverFromRoute,
+    findPoseWithTurn: findPoseWithTurn,
+    isRightish: isRightish,
 };

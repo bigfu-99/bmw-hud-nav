@@ -14,15 +14,15 @@ var CANVAS_H = 170;
 var ARROW_W = 200;
 var ARROW_H = 130;
 
-var GREEN_R = 0x2E;
-var GREEN_G = 0xE5;
-var GREEN_B = 0x8B;
-var GREEN_HOT_R = 0x34;
-var GREEN_HOT_G = 0xF5;
-var GREEN_HOT_B = 0x96;
-var GREY_R = 168;
-var GREY_G = 176;
-var GREY_B = 182;
+var GREEN_R = 0x10;
+var GREEN_G = 0xF0;
+var GREEN_B = 0x78;
+var GREEN_HOT_R = 0x20;
+var GREEN_HOT_G = 0xFF;
+var GREEN_HOT_B = 0x90;
+var GREY_R = 115;
+var GREY_G = 128;
+var GREY_B = 142;
 
 var fontAtlas = require('./font_atlas.js');
 
@@ -953,10 +953,23 @@ function drawCalFrame(data, w, h) {
  *   idleMark        when empty, draw a very faint waiting triangle
  */
 
+function splitDistLabel(dist) {
+    if (!dist) return { num: '', unit: '' };
+    var m = String(dist).match(/^([0-9.]+)(.*)$/);
+    if (!m) return { num: String(dist), unit: '' };
+    return { num: m[1], unit: (m[2] || '').replace(/^\s+/, '') };
+}
+
 function drawManeuverBadge(data, w, h, cx, cy, cls, dist, arrowSize, digitPx) {
-    var size = arrowSize || Math.min(w, h) * 0.42;
+    var size = (arrowSize || Math.min(w, h) * 0.42) * 0.96;
     var px = digitPx || Math.max(22, size * 0.58);
-    var textW = dist ? fontAtlas.measure(dist, px) : 0;
+    var parts = splitDistLabel(dist);
+    var unitGap = 4;
+    var textW = 0;
+    if (parts.num) {
+        textW = fontAtlas.measure(parts.num, px);
+        if (parts.unit) textW += unitGap + fontAtlas.measure(parts.unit, px);
+    }
     var gap = Math.max(10, size * 0.18);
     var total = size + (textW ? gap + textW : 0);
     var left = cx - total * 0.5;
@@ -966,10 +979,14 @@ function drawManeuverBadge(data, w, h, cx, cy, cls, dist, arrowSize, digitPx) {
     var scrimH = Math.max(size * 0.52, px * 0.62) + Math.max(12, size * 0.22);
     drawPillScrim(data, w, h, cx, cy, scrimW, scrimH);
     drawArrow(data, w, h, arrowCx, arrowCy, size, cls);
-    if (dist) {
+    if (parts.num) {
         var tx = left + size + gap;
-        var baseline = cy + px * 0.28;
-        fontAtlas.draw(data, w, h, dist, tx, baseline, px, 255, 255, 255, 1, 'left');
+        var baseline = cy + px * 0.28 + 5;
+        fontAtlas.draw(data, w, h, parts.num, tx, baseline, px, 255, 255, 255, 1, 'left');
+        if (parts.unit) {
+            var numW = fontAtlas.measure(parts.num, px);
+            fontAtlas.draw(data, w, h, parts.unit, tx + numW + unitGap, baseline, px, 255, 255, 255, 1, 'left');
+        }
     }
     return total;
 }

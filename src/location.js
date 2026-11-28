@@ -13,6 +13,10 @@ var STALE_MS = 3000;
 var COAST_MS = 2000;
 var SMOOTH_TAU = 0.065;
 
+function isDemoRouteName(name) {
+    return typeof name === 'string' && name.indexOf('demo-') === 0;
+}
+
 function copyPose(p) {
     if (!p) return null;
     return {
@@ -84,7 +88,14 @@ LocationProvider.prototype.smoothing = function () {
 
 
 LocationProvider.prototype.setSource = function (name) {
-    if (name === 'car' || name === 'demo' || name === 'phone' || name === 'auto') this._source = name;
+    var next = this._source;
+    if (name === 'car' || name === 'demo' || name === 'phone' || name === 'auto') next = name;
+    if (this._source === 'demo' && next !== 'demo') {
+        this._demoSample = null;
+        if (this._sample && this._sample.source === 'demo') this._sample = null;
+        if (this._smooth && this._smooth.source === 'demo') this._smooth = null;
+    }
+    this._source = next;
     return this._source;
 };
 
@@ -108,7 +119,11 @@ LocationProvider.prototype._pick = function (now) {
     if (car && (now - car.ts) <= CAR_FRESH_MS) return car;
     if (phone && (now - phone.ts) <= PHONE_FRESH_MS) return phone;
     if (car && phone) return (car.ts >= phone.ts) ? car : phone;
-    return car || phone || this._sample;
+    if (car) return car;
+    if (phone) return phone;
+    /* Do not fall back to a leftover demo pose after leaving Demo mode. */
+    if (this._sample && this._sample.source !== 'demo') return this._sample;
+    return null;
 };
 
 LocationProvider.prototype.source = function () {
@@ -156,7 +171,7 @@ LocationProvider.prototype.setRoute = function (pts, name, crs, meta) {
     this._routeName = name || this._routeName || '';
     this._routeTs = Date.now();
     if (meta && meta.source) this._routeSource = meta.source;
-    else if (name === 'demo-main') this._routeSource = 'demo';
+    else if (isDemoRouteName(name)) this._routeSource = 'demo';
     else this._routeSource = 'manual';
     return list.length;
 };
@@ -286,5 +301,7 @@ LocationProvider.prototype.reset = function () {
 module.exports = {
     LocationProvider: LocationProvider,
     normalizeIncoming: normalizeIncoming,
+    isDemoRouteName: isDemoRouteName,
     TICK_HZ: TICK_HZ,
+    SMOOTH_TAU: SMOOTH_TAU,
 };

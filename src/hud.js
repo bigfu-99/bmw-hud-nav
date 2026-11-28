@@ -76,10 +76,19 @@ function HudController(opts) {
     } catch (e) {
         this._warn('road store load: ' + (e && e.message || e));
     }
+    this._liveDemo = null;
     try {
-        this._store.addSet(world.toJson());
-    } catch (e2) {
-        this._warn('demo roads: ' + (e2 && e2.message || e2));
+        if (world.prepareLiveDemo) this._liveDemo = world.prepareLiveDemo(this._store, 600);
+    } catch (eLive) {
+        this._warn('live demo: ' + (eLive && eLive.message || eLive));
+        this._liveDemo = null;
+    }
+    if (!(this._liveDemo && this._liveDemo.ok)) {
+        try {
+            this._store.addSet(world.toJson());
+        } catch (e2) {
+            this._warn('demo roads: ' + (e2 && e2.message || e2));
+        }
     }
     var self = this;
     this._phone = new PhoneBridge({
@@ -96,15 +105,33 @@ function HudController(opts) {
         },
         signals: opts && opts.signals,
     });
-    this._demoPath = world.motionPath(600);
+    this._demoPath = (this._liveDemo && this._liveDemo.ok && this._liveDemo.motionPath)
+        ? this._liveDemo.motionPath
+        : world.motionPath(600);
     this._demoPathT0 = 0;
-    this._location.setSource(this._settings.locSource || 'auto');
-    if ((this._settings.locSource || 'phone') === 'demo' && this._location.setSmoothing) {
-        this._location.setSmoothing(0.045);
-    }
-    this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02');
+    this._applyLocSource();
     this._geomRoute = [];
 }
+
+HudController.prototype._applyLocSource = function () {
+    var wanted = this._wantedLocSource();
+    this._location.setSource(wanted);
+    if (wanted === 'demo') {
+        if (this._location.setSmoothing) this._location.setSmoothing(0.045);
+        if (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts) {
+            this._location.setRoute(this._liveDemo.routePts, 'demo-hangzhou', 'GCJ-02', { source: 'demo' });
+        } else {
+            this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
+        }
+    } else {
+        if (this._location.setSmoothing) this._location.setSmoothing(0.065);
+        var src = this._location.routeSource ? this._location.routeSource() : '';
+        var name = this._location.routeName ? this._location.routeName() : '';
+        if (src === 'demo' || (typeof name === 'string' && name.indexOf('demo-') === 0)) {
+            this._location.clearRoute();
+        }
+    }
+};
 
 HudController.prototype.setGuidance = function (g) {
     this._guidance = g;
@@ -121,7 +148,7 @@ HudController.prototype.setSignals = function (signals) {
 HudController.prototype.setSettings = function (s) {
     var prev = this._settings || {};
     this._settings = s;
-    this._location.setSource((s && s.locSource) || 'auto');
+    this._applyLocSource();
     if (this._started) {
         if (s.phoneListen && !this._phone.listening()) this._phone.start();
         if (!s.phoneListen && this._phone.listening()) this._phone.stop();
@@ -381,25 +408,9 @@ HudController.prototype._ensureMesh = function () {
             this._cr.part(ref, ids[i], mesh.partLook(ids[i]));
         }
         this._partsReady = true;
-        this._setResUniforms();
         this._info('HUD mesh layer ref ' + ref);
     } catch (e) {
         this._warn('mesh layer: ' + (e && e.message || e));
-    }
-};
-
-HudController.prototype._setResUniforms = function () {
-    if (!this._cr || !this._meshRef) return;
-    var s = this._settings || {};
-    var scale = s.scale > 0 ? s.scale : 1;
-    var w = Math.round(mesh.MESH_W * scale);
-    var h = Math.round(mesh.MESH_H * scale);
-    var parts = mesh.UNIFORM_PARTS || [mesh.PARTS.roads, mesh.PARTS.glow, mesh.PARTS.core];
-    var i;
-    for (i = 0; i < parts.length; i++) {
-        try {
-            this._cr.uniform(this._meshRef, 'u_res', [w, h], { part: parts[i], type: 'vec2' });
-        } catch (e) { /* ignore */ }
     }
 };
 
@@ -413,7 +424,6 @@ HudController.prototype._applyLayers = function () {
         }
         if (this._meshRef) {
             this._cr.set(this._meshRef, this._meshOpts(null));
-            this._setResUniforms();
         }
     } catch (e) {
         this._warn('set layer: ' + (e && e.message || e));
@@ -436,6 +446,13 @@ HudController.prototype._dropLayers = function () {
 };
 
 HudController.prototype._demoManeuver = function (now) {
+    var pose = this._location && this._location.pose ? this._location.pose() : null;
+    var route = (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts)
+        ? this._liveDemo.routePts
+        : (this._location && this._location.route ? this._location.route() : null);
+    if (route && route.length >= 2 && pose && world.maneuverFromRoute) {
+        return world.maneuverFromRoute(route, pose, 120);
+    }
     if (!this._demoStarted) this._demoStarted = now;
     var elapsed = now - this._demoStarted;
     if (elapsed >= DEMO_MS) {
@@ -482,7 +499,11 @@ HudController.prototype._feedDemoLocation = function (now) {
         crs: 'GCJ-02', source: 'demo', ts: now,
     }, 'demo');
     if (!this._location.route() || !this._location.route().length) {
-        this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02');
+        if (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts) {
+            this._location.setRoute(this._liveDemo.routePts, 'demo-hangzhou', 'GCJ-02', { source: 'demo' });
+        } else {
+            this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
+        }
     }
 };
 
