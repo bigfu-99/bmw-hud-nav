@@ -24,6 +24,7 @@ try {
 
 var TICK_MS = 50;
 var GEOM_MS = 1000;
+var ROUTE_HOLD_MS = 8000;
 var DEMO = [
     { kind: 'turn', dir: 'STRAIGHT_ON', dist: '450', unit: 'm' },
     { kind: 'turn', dir: 'LEFT', dist: '200', unit: 'm' },
@@ -111,6 +112,7 @@ function HudController(opts) {
     this._demoPathT0 = 0;
     this._applyLocSource();
     this._geomRoute = [];
+    this._heldRoute = null;
 }
 
 HudController.prototype._applyLocSource = function () {
@@ -171,6 +173,24 @@ HudController.prototype._wantedLocSource = function () {
     return s.locSource || 'auto';
 };
 
+HudController.prototype._usesMesh = function () {
+    var mode = (this._settings && this._settings.mode) || 'minimal';
+    return settingsMod.usesMesh ? settingsMod.usesMesh(mode) : (mode !== 'arrow-only');
+};
+
+HudController.prototype._guidanceActive = function () {
+    try {
+        if (!this._guidance || typeof this._guidance.status !== 'function') return false;
+        var g = this._guidance.status();
+        if (!g) return false;
+        if (g.routing || g.carplay === true || g.androidauto === true) return true;
+        if (g.show) return true;
+        return false;
+    } catch (e) {
+        return false;
+    }
+};
+
 HudController.prototype._shouldStartCarGps = function () {
     var w = this._wantedLocSource();
     return w === 'car' || w === 'auto';
@@ -193,7 +213,7 @@ HudController.prototype._bridgeStatus = function () {
         roads: this._store.count(),
         visibleRoads: this._lastRoadCount,
         routePoints: this._lastRouteCount || loc.routePoints,
-        mode: (this._settings && this._settings.mode) || 'vector-3d',
+        mode: (this._settings && this._settings.mode) || 'minimal',
         locSource: this._wantedLocSource(),
         locActive: this._effectiveSource(),
         clusterConnected: this._connected,
@@ -213,7 +233,7 @@ HudController.prototype.status = function () {
         demo: !!(this._settings && this._settings.demo),
         calibrate: !!(this._settings && this._settings.calibrate),
         contend: !!(this._settings && this._settings.contend),
-        mode: (this._settings && this._settings.mode) || 'vector-3d',
+        mode: (this._settings && this._settings.mode) || 'minimal',
         locSource: this._wantedLocSource(),
         locActive: this._effectiveSource(),
         guidance: g,
@@ -326,7 +346,7 @@ HudController.prototype._imageOpts = function (arrowOnly) {
     var ih = arrowOnly ? render.ARROW_H : render.CANVAS_H;
     var x = s.x || 0;
     var y = s.y || 0;
-    if (s.mode === 'vector-3d') {
+    if (this._usesMesh()) {
         x = s.arrowX || 540;
         y = s.arrowY || 120;
         scale = 1;
@@ -353,7 +373,8 @@ HudController.prototype._imageOpts = function (arrowOnly) {
 HudController.prototype._meshOpts = function (cam) {
     var s = this._settings || {};
     var scale = s.scale > 0 ? s.scale : 1;
-    var c = mesh.mergeCamera(cam);
+    var style = (s.mode === 'vector-3d') ? 'net' : 'minimal';
+    var c = mesh.mergeCamera(cam, style);
     return {
         target: 'hud',
         klass: 'content',
@@ -362,7 +383,7 @@ HudController.prototype._meshOpts = function (cam) {
         y: s.y || 0,
         w: Math.round(mesh.MESH_W * scale),
         h: Math.round(mesh.MESH_H * scale),
-        visible: !!s.enabled && s.mode === 'vector-3d',
+        visible: !!s.enabled && this._usesMesh(),
         exclusive: false,
         contend: !!s.contend,
         projection: 'perspective',
@@ -377,8 +398,7 @@ HudController.prototype._meshOpts = function (cam) {
 HudController.prototype._ensureLayers = function () {
     if (!this._cr) return;
     var s = this._settings || {};
-    var vector = s.mode === 'vector-3d';
-    if (vector) this._ensureMesh();
+    if (this._usesMesh()) this._ensureMesh();
     else this._dropMesh();
     this._ensureImage();
 };
@@ -576,7 +596,9 @@ HudController.prototype._rebuildGeom = function (pose, now) {
     var q = this._store.query(buildPose);
     var routePts = this._currentRoutePts || this._location.route() || [];
     var localRoute = this._store.routeToLocal(buildPose, routePts);
-    var scene = mesh.buildScene(q.roads, localRoute, {});
+    var style = ((this._settings && this._settings.mode) === 'vector-3d') ? 'net' : 'minimal';
+    var cam = mesh.mergeCamera(null, style);
+    var scene = mesh.buildScene(q.roads, localRoute, { style: style, cam: cam });
     this._lastRoadCount = q.count;
     this._lastRouteCount = localRoute.length;
     var uploads = [
@@ -603,23 +625,37 @@ HudController.prototype._rebuildGeom = function (pose, now) {
 };
 
 HudController.prototype._resolveRoute = function (pose, maneuver, now) {
+    now = now || Date.now();
     if (this._effectiveSource() === 'demo') return this._location.route() || [];
     if (routeInfer.isFreshManual(this._location, now)) {
         this._routeKind = 'manual';
         return this._location.route() || [];
     }
-    this._routeKind = 'none';
-    if (!pose || !maneuver) return [];
+    var wantNav = !!(maneuver || this._guidanceActive());
+    if (!pose || !wantNav) {
+        this._routeKind = 'none';
+        if (!wantNav) this._heldRoute = null;
+        return [];
+    }
+    var man = maneuver || { kind: 'turn', dir: 'STRAIGHT_ON', dist: '180', unit: 'm' };
     try {
-        var inferred = routeInfer.infer(this._store, pose, maneuver);
+        var fn = routeInfer.inferOrPredict || routeInfer.infer;
+        var inferred = fn.call(routeInfer, this._store, pose, man);
         this._inferredReason = inferred && inferred.reason;
         if (inferred && inferred.ok && inferred.pts && inferred.pts.length >= 2) {
-            this._routeKind = 'inferred';
+            this._routeKind = inferred.predicted ? 'predicted' : 'inferred';
+            this._heldRoute = { pts: inferred.pts, ts: now };
             return inferred.pts;
         }
     } catch (e) {
         this._warn('route infer: ' + (e && e.message || e));
     }
+    if (this._heldRoute && this._heldRoute.pts && this._heldRoute.pts.length >= 2 &&
+            (now - this._heldRoute.ts) < ROUTE_HOLD_MS) {
+        this._routeKind = 'held';
+        return this._heldRoute.pts;
+    }
+    this._routeKind = 'none';
     return [];
 };
 
@@ -628,15 +664,20 @@ HudController.prototype._tickVector = function (now, maneuver) {
     this._ensureImage();
     var pose = this._location.tick(now);
     if (pose && this._store && this._store.ensureAround) this._store.ensureAround(pose);
+    var prevRoute = this._currentRoutePts || [];
     this._currentRoutePts = this._resolveRoute(pose, maneuver, now);
+    var routeChanged = ((this._currentRoutePts && this._currentRoutePts.length) || 0) !== (prevRoute.length || 0);
     pose = this._smoothPose(pose, now);
-    if (pose && followCam.needsRebuild(this._geomOrigin, pose, now, { minDt: GEOM_MS / 1000 })) {
+    var needGeom = !this._geomOrigin || routeChanged ||
+        followCam.needsRebuild(this._geomOrigin, pose, now, { minDt: GEOM_MS / 1000 });
+    if (pose && needGeom) {
         if (this._rebuildGeom(pose, now)) this._lastGeomAt = now;
     }
     if (this._meshRef && pose) {
         try {
             this._applyFollow(this._followForPose(pose));
-            this._cr.set(this._meshRef, this._meshOpts(mesh.mergeCamera(null)));
+            var style = ((this._settings && this._settings.mode) === 'vector-3d') ? 'net' : 'minimal';
+            this._cr.set(this._meshRef, this._meshOpts(mesh.mergeCamera(null, style)));
         } catch (e) {
             this._warn('mesh set: ' + (e && e.message || e));
         }
@@ -692,7 +733,7 @@ HudController.prototype._tick = function () {
     else maneuver = this._liveManeuver();
     this._lastManeuver = maneuver;
     this._ensureLayers();
-    if (s.mode === 'vector-3d') {
+    if (this._usesMesh()) {
         this._tickVector(now, maneuver);
         return;
     }

@@ -67,14 +67,22 @@ var kSchematic = render.frameKey({ maneuver: cases[1], arrowOnly: false });
 var kArrow = render.frameKey({ maneuver: cases[1], arrowOnly: true });
 assert.notStrictEqual(kSchematic, kArrow);
 
-var switched = settings.setMode({ mode: 'schematic', x: 128, y: 104 }, 'arrow-only');
+var switched = settings.setMode({ mode: 'minimal', x: 128, y: 104, settingsRev: 2 }, 'arrow-only');
 assert.strictEqual(switched.mode, 'arrow-only');
 assert.strictEqual(switched.x, settings.MODE_DEFAULTS['arrow-only'].x);
-assert.strictEqual(switched.schematicX, 128);
-var back = settings.setMode(switched, 'schematic');
-assert.strictEqual(back.mode, 'schematic');
+assert.strictEqual(switched.meshX, 128);
+var back = settings.setMode(switched, 'minimal');
+assert.strictEqual(back.mode, 'minimal');
 assert.strictEqual(back.x, 128);
 assert.strictEqual(back.arrowX, settings.MODE_DEFAULTS['arrow-only'].x);
+assert.strictEqual(settings.DEFAULTS.mode, 'minimal');
+assert.strictEqual(settings.modeLabel('minimal'), '极简路线');
+assert.ok(settings.usesMesh('minimal') && settings.usesMesh('vector-3d') && !settings.usesMesh('arrow-only'));
+var migrated = settings.sanitize({ mode: 'vector-3d' });
+assert.strictEqual(migrated.mode, 'minimal');
+assert.strictEqual(migrated.settingsRev, 2);
+var kept = settings.sanitize({ mode: 'vector-3d', settingsRev: 2 });
+assert.strictEqual(kept.mode, 'vector-3d');
 
 var sz = settings.layerSize({ mode: 'arrow-only', scale: 1, x: 540, y: 120 });
 assert.strictEqual(sz.w, render.ARROW_W);

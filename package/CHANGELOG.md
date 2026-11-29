@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.8 — 2026-11-29
+
+- Default HUD mode is now **极简路线**: a single glowing mint ribbon of
+  the road ahead, the white self-car chevron, and the turn + distance
+  badge. The dense grey street net is no longer the default (it remains
+  available as 「3D 路网」). The old 「简图」 template mode is folded
+  into 极简路线. Existing 2.4.7 installs are migrated once via
+  `settingsRev`.
+- CarPlay (Amap) navigation now keeps a stable green preview even when
+  the head unit only reports a turn type and remaining distance, not a
+  full polyline: the app follows the offline road ahead and turns at
+  that distance. If the junction cannot be matched, it still draws a
+  predicted ribbon instead of showing nothing. A last-good route is
+  held for 8 seconds so the line does not blink out.
+- Flickering “route boxes” from chunk/tile LRU evicting cells still in
+  view is fixed: the current pose window is pinned, more chunks stay
+  resident, and gzip rows are no longer reloaded every tick.
+- Status bar: if there is no car/phone fix, it now says
+  「未获取到车机定位，无法画出导航路线」. Demo mode still previews
+  the minimal ribbon without a GPS fix.
+
 ## 2.4.7 — 2026-11-28
 
 - Fixed the GLES2 viewport bug that cropped the 3D road net on the real

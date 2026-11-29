@@ -20,8 +20,8 @@ var DEFAULT_CELL = 0.01;
 var AHEAD = 500;
 var BEHIND = 60;
 var SIDE = 350;
-var DEFAULT_MAX_TILES = 20;
-var DEFAULT_MAX_CHUNKS = 2;
+var DEFAULT_MAX_TILES = 40;
+var DEFAULT_MAX_CHUNKS = 6;
 
 var CLASS_WIDTH = {
     motorway: 8.5,
@@ -345,13 +345,37 @@ RoadStore.prototype._tilePath = function (idx, rec) {
     return path.join(idx.dir, rec.file);
 };
 
+RoadStore.prototype._entryInPin = function (ent) {
+    var pin = this._pin;
+    if (!pin || !ent) return false;
+    var a0 = ent.minLat != null ? ent.minLat : ent.lat;
+    var o0 = ent.minLon != null ? ent.minLon : ent.lon;
+    if (a0 == null || o0 == null) return false;
+    var a1 = ent.maxLat != null ? ent.maxLat : a0;
+    var o1 = ent.maxLon != null ? ent.maxLon : o0;
+    return !(a1 < pin.minLat || a0 > pin.maxLat || o1 < pin.minLon || o0 > pin.maxLon);
+};
+
 RoadStore.prototype._evictMap = function (cache, max) {
     var keys = Object.keys(cache);
     if (keys.length <= max) return [];
-    keys.sort(function (a, b) {
+    var evictable = [];
+    var i;
+    for (i = 0; i < keys.length; i++) {
+        var ent = cache[keys[i]];
+        var rec = ent && (ent.rec || ent);
+        if (this._entryInPin(rec) || this._entryInPin(ent)) continue;
+        evictable.push(keys[i]);
+    }
+    evictable.sort(function (a, b) {
         return (cache[a].used || 0) - (cache[b].used || 0);
     });
-    return keys.slice(0, keys.length - max);
+    var need = keys.length - max;
+    if (need <= 0) return [];
+    /* Never evict tiles/chunks still inside the last pose window, even if
+       that briefly overshoots max — popping a 0.05° cell looks like a
+       flickering route box on the HUD. */
+    return evictable.slice(0, Math.min(need, evictable.length));
 };
 
 function indexCompactCells(rows, scale, cell) {
@@ -396,7 +420,7 @@ function cellOwnedByChunk(cellKey, rec, cell, chunkId, chunk) {
 
 RoadStore.prototype._getDecodedChunk = function (idx, id, rec) {
     var cacheKey = (idx.name || idx.file || 'idx') + '::chunk::' + id;
-    if (this._chunkCache[cacheKey] && this._chunkCache[cacheKey].rows) {
+    if (this._chunkCache[cacheKey]) {
         this._chunkCache[cacheKey].used = Date.now();
         return this._chunkCache[cacheKey];
     }
@@ -441,12 +465,25 @@ RoadStore.prototype._evictChunks = function () {
     for (i = 0; i < drop.length; i++) delete this._chunkCache[drop[i]];
 };
 
+RoadStore.prototype._ensureChunkRows = function (chunkEnt) {
+    if (!chunkEnt || chunkEnt.rows) return chunkEnt;
+    if (!chunkEnt.file) return chunkEnt;
+    try {
+        var raw = readMaybeGzipJson(chunkEnt.file);
+        chunkEnt.rows = raw.r || raw.roads;
+    } catch (err) {
+        this._log.warn('road store: reload chunk ' + chunkEnt.file + ': ' + (err && err.message || err));
+    }
+    return chunkEnt;
+};
+
 RoadStore.prototype._materializeSubtile = function (idx, cellKey, chunkEnt) {
     var cacheKey = (idx.name || idx.file || 'idx') + '::' + cellKey;
     if (this._tileCache[cacheKey]) {
         this._tileCache[cacheKey].used = Date.now();
         return this._tileCache[cacheKey];
     }
+    this._ensureChunkRows(chunkEnt);
     var list = chunkEnt.cells && chunkEnt.cells[cellKey];
     if (!list || !list.length) return null;
     var roads = [];
@@ -565,6 +602,8 @@ RoadStore.prototype._ensureChunkWindow = function (idx, minLat, maxLat, minLon, 
             if (cLat0 + cell < minLat || cLat0 > maxLat || cLon0 + cell < minLon || cLon0 > maxLon) continue;
             if (this._materializeSubtile(idx, k, chunkEnt)) loaded++;
         }
+        /* Drop raw rows after subtiles exist. _getDecodedChunk will reuse
+           the cached cells without re-gunzipping until a new subtile is needed. */
         chunkEnt.rows = null;
     }
     return loaded;
@@ -582,6 +621,14 @@ RoadStore.prototype.ensureAround = function (pose, window) {
     var padLon = (side + 220) / m.lon;
     var minLat = pose.lat - padLat, maxLat = pose.lat + padLat;
     var minLon = pose.lon - padLon, maxLon = pose.lon + padLon;
+    /* Keep a slightly larger pin than the query window so a 1 Hz rebuild
+       never evicts a cell that is still on screen. */
+    this._pin = {
+        minLat: minLat - padLat * 0.35,
+        maxLat: maxLat + padLat * 0.35,
+        minLon: minLon - padLon * 0.35,
+        maxLon: maxLon + padLon * 0.35,
+    };
     var loaded = 0, s, k;
     for (s = 0; s < this._indexes.length; s++) {
         var idx = this._indexes[s];

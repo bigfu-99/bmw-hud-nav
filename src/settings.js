@@ -13,7 +13,8 @@ var DEFAULTS = {
     demo: false,
     calibrate: false,
     contend: false,
-    mode: 'vector-3d',   /* 'vector-3d' | 'schematic' | 'arrow-only' */
+    mode: 'minimal',     /* 'minimal' | 'vector-3d' | 'arrow-only' */
+    settingsRev: 2,
     locSource: 'auto',   /* 'auto' | 'car' | 'phone' | 'demo' */
     phonePort: 18777,
     phoneListen: true,
@@ -29,12 +30,13 @@ var DEFAULTS = {
 };
 
 var MODE_DEFAULTS = {
+    minimal: { x: 100, y: 90 },
     'vector-3d': { x: 100, y: 90 },
-    schematic: { x: 120, y: 100 },
+    schematic: { x: 100, y: 90 }, /* legacy alias of minimal */
     'arrow-only': { x: 540, y: 120 },
 };
 
-var MODES = ['vector-3d', 'schematic', 'arrow-only'];
+var MODES = ['minimal', 'vector-3d', 'arrow-only'];
 var LOC_SOURCES = ['auto', 'car', 'phone', 'demo'];
 
 
@@ -87,7 +89,17 @@ function sanitize(raw) {
     if (typeof raw.demo === 'boolean') s.demo = raw.demo;
     if (typeof raw.calibrate === 'boolean') s.calibrate = raw.calibrate;
     if (typeof raw.contend === 'boolean') s.contend = raw.contend;
-    if (raw.mode === 'arrow-only' || raw.mode === 'schematic' || raw.mode === 'vector-3d') s.mode = raw.mode;
+    if (raw.mode === 'arrow-only' || raw.mode === 'schematic' || raw.mode === 'vector-3d' || raw.mode === 'minimal') {
+        s.mode = raw.mode === 'schematic' ? 'minimal' : raw.mode;
+    }
+    var rev = typeof raw.settingsRev === 'number' ? raw.settingsRev : 0;
+    if (rev < 2) {
+        /* One-time move from the old default (dense 3D net) to 极简路线. */
+        if (s.mode === 'vector-3d' || s.mode === 'schematic') s.mode = 'minimal';
+        s.settingsRev = 2;
+    } else {
+        s.settingsRev = rev;
+    }
     if (raw.locSource === 'phone' || raw.locSource === 'car' || raw.locSource === 'demo' || raw.locSource === 'auto') s.locSource = raw.locSource;
     if (typeof raw.phoneListen === 'boolean') s.phoneListen = raw.phoneListen;
     if (typeof raw.phonePort === 'number' && isFinite(raw.phonePort)) {
@@ -109,12 +121,9 @@ function sanitize(raw) {
     if (s.mode === 'arrow-only') {
         s.arrowX = s.x;
         s.arrowY = s.y;
-    } else if (s.mode === 'vector-3d') {
+    } else {
         s.meshX = s.x;
         s.meshY = s.y;
-    } else {
-        s.schematicX = s.x;
-        s.schematicY = s.y;
     }
     return s;
 }
@@ -179,19 +188,17 @@ function bumpScale(values, delta) {
 
 function rememberXY(s) {
     if (s.mode === 'arrow-only') { s.arrowX = s.x; s.arrowY = s.y; }
-    else if (s.mode === 'vector-3d') { s.meshX = s.x; s.meshY = s.y; }
-    else { s.schematicX = s.x; s.schematicY = s.y; }
+    else { s.meshX = s.x; s.meshY = s.y; }
 }
 
 function applyModeXY(s) {
     if (s.mode === 'arrow-only') { s.x = s.arrowX; s.y = s.arrowY; }
-    else if (s.mode === 'vector-3d') { s.x = s.meshX; s.y = s.meshY; }
-    else { s.x = s.schematicX; s.y = s.schematicY; }
+    else { s.x = s.meshX; s.y = s.meshY; }
 }
 
 function setMode(values, mode) {
     var s = sanitize(values);
-    var next = MODES.indexOf(mode) >= 0 ? mode : 'vector-3d';
+    var next = MODES.indexOf(mode) >= 0 ? mode : 'minimal';
     rememberXY(s);
     s.mode = next;
     applyModeXY(s);
@@ -219,9 +226,13 @@ function cycleLocSource(values) {
 }
 
 function modeLabel(mode) {
-    if (mode === 'schematic') return '简图';
     if (mode === 'arrow-only') return '仅箭头';
-    return '3D 路网';
+    if (mode === 'vector-3d') return '3D 路网';
+    return '极简路线';
+}
+
+function usesMesh(mode) {
+    return mode === 'minimal' || mode === 'vector-3d' || mode === 'schematic';
 }
 
 function locLabel(src, port) {
@@ -233,8 +244,9 @@ function locLabel(src, port) {
 
 function layerSize(values) {
     var s = sanitize(values);
-    var bw = s.mode === 'arrow-only' ? 200 : (s.mode === 'vector-3d' ? 420 : 360);
-    var bh = s.mode === 'arrow-only' ? 130 : (s.mode === 'vector-3d' ? 220 : 170);
+    var mesh = usesMesh(s.mode);
+    var bw = s.mode === 'arrow-only' ? 200 : (mesh ? 420 : 360);
+    var bh = s.mode === 'arrow-only' ? 130 : (mesh ? 220 : 170);
     return {
         x: s.x,
         y: s.y,
@@ -259,6 +271,7 @@ module.exports = {
     setLocSource: setLocSource,
     cycleLocSource: cycleLocSource,
     modeLabel: modeLabel,
+    usesMesh: usesMesh,
     locLabel: locLabel,
     MODES: MODES,
     LOC_SOURCES: LOC_SOURCES,

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Review stills for v2.4.7: Hangzhou live demo on a 1:1 iDrive 7 HUD
+ * Review stills for v2.4.8: Li-style minimal ribbon on a 1:1 iDrive 7 HUD Hangzhou live demo on a 1:1 iDrive 7 HUD
  * (800×480), composited onto a pure black plate and a daytime windshield.
  *
  *   node tools/preview_hud_review.js
@@ -152,8 +152,8 @@ function overAdditive(dst, dw, dh, src, sw, sh, x0, y0) {
 function renderHangzhou(w, h, pose, routePts, store) {
     var q = store.query(pose);
     var route = store.routeToLocal(pose, routePts);
-    var cam = mesh.mergeCamera(null);
-    var scene = mesh.buildScene(q.roads, route, { cam: cam, vh: h });
+    var cam = mesh.mergeCamera(null, 'minimal');
+    var scene = mesh.buildScene(q.roads, route, { cam: cam, vh: h, style: 'minimal' });
     var buf = Buffer.alloc(w * h * 4);
     mesh.rasterize(scene, cam, w, h, buf, null, { ssaa: 2 });
     return { buf: buf, roads: q.count, route: route.length };

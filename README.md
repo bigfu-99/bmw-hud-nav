@@ -1,6 +1,6 @@
-# bmw_hud_nav 2.4.7
+# bmw_hud_nav 2.4.8
 
-v2.4.7 fixes the real HUD showing only a faint line (or a single point):
+v2.4.8 defaults to a Li-style minimal ribbon (route + chevron + turn), keeps a green preview during CarPlay guidance without a full polyline, and stops in-view road cells from flickering off. v2.4.7 fixed the real HUD showing only a faint line (or a single point):
 road/glow shaders now use NDC layer UVs instead of `gl_FragCoord`, grey
 roads are brighter for the optical combiner, and Demo mode runs on real
 Hangzhou streets. v2.4.6 localised the settings page to Simplified Chinese and fixed
@@ -78,7 +78,7 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.7.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.8.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)

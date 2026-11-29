@@ -124,7 +124,7 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var ver = (this._packageJson && this._packageJson.version) || '2.4.7';
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.8';
         try {
             var loaded = settings.load(this);
             this._values = loaded.values;
@@ -479,7 +479,7 @@ class HudNavApp extends OnlineApp {
             this._write(TITLE_NAME, 'HUD 导航');
             this._write(HEAD_HUD, '抬头显示');
             this._write(ENABLE_NAME, '开关：' + (v.enabled ? '已开启' : '已关闭'));
-            this._write(DEMO_NAME, '演示模式：' + (v.demo ? '开' : '关') + '（无定位时预览路网）');
+            this._write(DEMO_NAME, '演示模式：' + (v.demo ? '开' : '关') + '（无定位时预览极简路线）');
             this._write(CAL_NAME, '显示校准框：' + (v.calibrate ? '开' : '关'));
             this._write(CONTEND_NAME, '被原厂弹窗盖住时继续显示：' + (v.contend ? '开' : '关'));
             this._write(MODE_NAME, '显示模式：' + settings.modeLabel(v.mode));
@@ -527,8 +527,10 @@ class HudNavApp extends OnlineApp {
             else if (st.demo || st.locActive === 'demo') srcName = '演示定位';
             parts.push(srcName + '：' + (st.stale ? '已过期 ' : '已获取 ') + '(' + this._fmtFix(st.pose) + ')');
         } else if (cg.configured === false) {
+            parts.push('未获取到车机定位，无法画出导航路线');
             parts.push('车机定位：未连接（找不到配置）');
         } else {
+            parts.push('未获取到车机定位，无法画出导航路线');
             parts.push('车机定位：等待定位');
         }
         if (tiles.indexedRoads) {
@@ -543,12 +545,13 @@ class HudNavApp extends OnlineApp {
         } else {
             parts.push('附近道路：0 条');
         }
-        if (st.routePoints > 0) parts.push('路线：已匹配 ' + st.routePoints + ' 点');
-        else if (g.routing) parts.push('路线：行驶中，暂无转向');
+        if (st.routePoints > 0) parts.push('路线：已绘制 ' + st.routePoints + ' 点');
         else if (st.demo) parts.push('路线：演示中');
-        else parts.push('路线：未匹配');
+        else if (g.routing || g.carplay || g.androidauto) parts.push('路线：正在推算前方路线');
+        else if (st.pose && st.pose.lat != null) parts.push('路线：等待导航（打开 CarPlay 高德）');
+        else parts.push('路线：未绘制');
         parts.push('抬头显示：' + (st.connected ? '已连接' : '等待连接'));
-        parts.push('显示模式：' + settings.modeLabel(st.mode || 'vector-3d'));
+        parts.push('显示模式：' + settings.modeLabel(st.mode || 'minimal'));
         if (st.demo && st.maneuver) {
             parts.push('演示 ' + (render.formatDistance(st.maneuver) || ''));
         } else if (g.show) {
@@ -566,32 +569,33 @@ class HudNavApp extends OnlineApp {
             return '抬头显示已关闭。打开「开关」后离开本页，画面仍会继续显示。';
         }
         if (!v.demo && !(st && st.pose && st.pose.lat != null)) {
-            return '还没有定位。地下车库或刚启动时很常见。请打开上面的「演示模式」，抬头显示会立刻画出杭州/嘉兴路网，用来确认渲染正常。把车开到开阔处后会自动用上车机 GPS。';
+            return '未获取到车机定位，无法画出导航路线。地下车库或刚启动时很常见。请打开「演示模式」先预览极简路线；把车开到开阔处后会自动用上车机 GPS。';
         }
         if (st && st.roadTiles && st.roadTiles.loadError && !(st.roadTiles.indexedRoads)) {
             return '离线道路数据没有找到，所以抬头显示只有自车标记。请重新从商店更新本应用。';
         }
-        if (v.mode === 'vector-3d') {
-            var addrs = '';
-            try {
-                var list = st && st.phone && st.phone.addresses;
-                if (list && list.length) addrs = ' 手机推送：http://' + list[0] + ':' + (v.phonePort || 18777);
-            } catch (e) { addrs = ''; }
-            if (v.demo) {
-                return '演示模式已打开：抬头显示正在播放内置杭州立交路网。关闭演示后会改用车机或手机定位。' + addrs;
-            }
-            if (v.locSource === 'phone') {
-                return '只用手机定位，请把位置推到端口 ' + (v.phonePort || 18777) + '。' + addrs;
-            }
-            if (v.locSource === 'car') {
-                return '只用车机 GPS。开到开阔处等待定位，状态栏会显示经纬度。' + addrs;
-            }
-            return '自动定位：优先用车机 GPS，没有信号时再用手机。打开 CarPlay 高德即可。' + addrs;
-        }
+        var addrs = '';
+        try {
+            var list = st && st.phone && st.phone.addresses;
+            if (list && list.length) addrs = ' 手机推送：http://' + list[0] + ':' + (v.phonePort || 18777);
+        } catch (e) { addrs = ''; }
         if (v.mode === 'arrow-only') {
-            return '仅箭头模式：左边不画路网，只保留转向箭头和剩余距离。';
+            return '仅箭头模式：不画前方路线，只保留转向箭头和剩余距离。';
         }
-        return '简图模式画的是示意模板，不是真实路网。要看附近真实道路请改回「3D 路网」。';
+        if (v.mode === 'vector-3d') {
+            if (v.demo) return '演示模式已打开：正在以 3D 路网预览杭州道路。关闭演示后会改用车机或手机定位。' + addrs;
+            return '3D 路网模式会显示附近灰色街道作参照。默认的「极简路线」只保留发光路线和转向。' + addrs;
+        }
+        if (v.demo) {
+            return '演示模式已打开：抬头显示正在预览极简前方路线。关闭演示后会改用车机或手机定位。' + addrs;
+        }
+        if (v.locSource === 'phone') {
+            return '只用手机定位，请把位置推到端口 ' + (v.phonePort || 18777) + '。打开 CarPlay 高德导航后会画出前方路线。' + addrs;
+        }
+        if (v.locSource === 'car') {
+            return '只用车机 GPS。开到开阔处等待定位，再打开 CarPlay 高德，抬头显示会画出前方路线。' + addrs;
+        }
+        return '极简路线：风挡上主要显示前方发光路线、自车箭头和转向距离。自动定位优先用车机 GPS。打开 CarPlay 高德即可画出路线。' + addrs;
     }
 
     _startUiTick() {

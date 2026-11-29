@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "bmw_hud_nav",
-  "version": "2.4.7",
+  "version": "2.4.8",
   "tree": "package",
   "modules": [
     "src/hud_nav_app.js",

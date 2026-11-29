@@ -15,7 +15,8 @@ var schematic = require('./schematic.js');
  *
  * Geometry is replaced at most once a second. Between rebuilds the
  * world parts are transformed so the chevron stays locked on the
- * route; the camera itself stays at DEFAULT_CAMERA.
+ * route; the camera itself stays at DEFAULT_CAMERA (or
+ * MINIMAL_CAMERA when the HUD is in the Li-style ribbon mode).
  */
 
 var ROAD_VS =
@@ -139,6 +140,24 @@ var DEFAULT_CAMERA = {
     crz: 0,
 };
 
+/* Closer, slightly less downward chase cam used only in `minimal`
+   mode. Pulls the near ribbon down onto the pavement in front of the
+   car so the path reads as a road coming from the bumper, not a line
+   starting at the horizon and pointing into the sky. 3D-net mode
+   keeps DEFAULT_CAMERA so the grey streets do not re-frame. */
+var MINIMAL_CAMERA = {
+    projection: 'perspective',
+    fov: 36,
+    near: 3.5,
+    far: 820,
+    cx: 6,
+    cy: 47,
+    cz: 66,
+    crx: -21,
+    cry: 0,
+    crz: 0,
+};
+
 var MESH_W = 420;
 var MESH_H = 220;
 
@@ -156,6 +175,11 @@ var CORE = { r: 0x10 / 255, g: 0xF0 / 255, b: 0x78 / 255, a: 1 };
 var ROAD_MIN_PX = 1.45;
 var ROUTE_MIN_PX = 2.6;
 var ROUTE_GLOW_MIN_PX = 3.4;
+/* Minimal-mode floors. The 2.6 / 3.4 px pair was sized against a
+   1.45 px grey net; once the net is gone the ribbon has to hold its
+   own weight, especially the far segment against a daytime sky. */
+var ROUTE_MIN_PX_MINIMAL = 4.0;
+var ROUTE_GLOW_MIN_PX_MINIMAL = 6.0;
 var MIN_ROAD_PART_M = 32;
 /* Metres ahead of the car origin where the green line may start: enlarged
    chevron tip (~3.2 m) plus a 4–6 px optical gap (~0.7–1.0 m). */
@@ -204,7 +228,9 @@ function fadeAt(x, z, opt) {
     var fs = smoothstep(side, side - sFade, Math.abs(x));
     var radial = Math.sqrt(x * x + ahead * ahead);
     var fr = 1 - smoothstep(aMax * 0.78, aMax * 0.98, radial);
-    return fa * fb * fs * fr;
+    var f = fa * fb * fs * fr;
+    if (opt.fadeFloor != null && f > 0.02 && f < opt.fadeFloor) f = opt.fadeFloor;
+    return f;
 }
 
 function copyPt(p) {
@@ -975,9 +1001,50 @@ function trimRoute(pts, opt) {
     return out;
 }
 
+
+/* Damp mid/far lateral jogs toward the heading established at
+   `startAhead`. Near topology (upcoming turns inside that window)
+   is left alone; far hooks at the vanishing point get a cleaner
+   metro-map fade into the distance. */
+function softenFarJog(pts, startAhead) {
+    if (!pts || pts.length < 4) return pts || [];
+    var start = startAhead != null ? startAhead : 150;
+    var i0 = -1, i;
+    for (i = 0; i < pts.length; i++) {
+        if (-pts[i].z >= start) { i0 = i; break; }
+    }
+    if (i0 < 1 || i0 >= pts.length - 1) return pts;
+    var ax = pts[i0].x, az = pts[i0].z;
+    var dx = pts[i0].x - pts[i0 - 1].x, dz = pts[i0].z - pts[i0 - 1].z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    dx /= len; dz /= len;
+    var out = [];
+    for (i = 0; i < pts.length; i++) out.push(pts[i]);
+    for (i = i0 + 1; i < pts.length; i++) {
+        var ahead = -pts[i].z;
+        var t = (ahead - start) / 180;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        t = t * t * (3 - 2 * t);
+        var along = (pts[i].x - ax) * dx + (pts[i].z - az) * dz;
+        var rx = ax + dx * along, rz = az + dz * along;
+        out[i] = {
+            x: pts[i].x * (1 - t) + rx * t,
+            y: pts[i].y,
+            z: pts[i].z * (1 - t) + rz * t,
+        };
+    }
+    return out;
+}
+
 function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
     if (!routePts || routePts.length < 2) return;
-    var pts = schematic.beautifyCar(routePts, { simplify: 3, radius: 26, spacing: 4, minAngle: 6 });
+    var minimal = opt.style === 'minimal';
+    var beautify = minimal
+        ? { simplify: 3, radius: 40, spacing: 4, minAngle: 5 }
+        : { simplify: 3, radius: 26, spacing: 4, minAngle: 6 };
+    var pts = schematic.beautifyCar(routePts, beautify);
+    if (minimal) pts = softenFarJog(pts, 150);
     pts = trimRoute(pts, opt);
     pts = cutAheadOfCar(pts, ROUTE_START_AHEAD);
     if (pts.length < 2) return;
@@ -992,36 +1059,38 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         yBias: 0.04,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: 1.5,
-        nearDist: 70,
-        padPx: 2.6,
-        minPx: ROUTE_GLOW_MIN_PX,
+        nearScale: minimal ? 2.15 : 1.5,
+        nearDist: minimal ? 100 : 70,
+        padPx: minimal ? 3.4 : 2.6,
+        minPx: minimal ? ROUTE_GLOW_MIN_PX_MINIMAL : ROUTE_GLOW_MIN_PX,
     };
     var glowOpt = {
         ahead: opt.ahead,
-        aheadFade: (opt.aheadFade || 220) + 40,
+        aheadFade: minimal ? (opt.aheadFade || 220) : (opt.aheadFade || 220) + 40,
         behind: 2,
         side: opt.side,
         sideFade: opt.sideFade,
         yBias: 0.12,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: 1.35,
-        nearDist: 70,
-        minPx: ROUTE_GLOW_MIN_PX,
+        nearScale: minimal ? 1.9 : 1.35,
+        nearDist: minimal ? 100 : 70,
+        minPx: minimal ? ROUTE_GLOW_MIN_PX_MINIMAL : ROUTE_GLOW_MIN_PX,
+        fadeFloor: minimal ? 0.28 : undefined,
     };
     var coreOpt = {
         ahead: opt.ahead,
-        aheadFade: opt.aheadFade,
+        aheadFade: minimal ? Math.max(160, (opt.aheadFade || 220) - 60) : opt.aheadFade,
         behind: 1,
         side: opt.side,
         sideFade: opt.sideFade,
         yBias: 0.22,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: 1.5,
-        nearDist: 70,
-        minPx: ROUTE_MIN_PX,
+        nearScale: minimal ? 2.15 : 1.5,
+        nearDist: minimal ? 100 : 70,
+        minPx: minimal ? ROUTE_MIN_PX_MINIMAL : ROUTE_MIN_PX,
+        fadeFloor: minimal ? 0.42 : undefined,
     };
     var tailOpt = {
         ahead: 10,
@@ -1034,10 +1103,20 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         vh: opt.vh,
         minPx: 1.1,
     };
+    var glowCol = GLOW;
+    var coreHalf = 1.15;
+    var glowHalf = 1.85;
+    var underHalf = 1.10;
+    if (minimal) {
+        glowCol = { r: GLOW.r, g: GLOW.g, b: GLOW.b, a: 0.44 };
+        coreHalf = 1.65;
+        glowHalf = 2.75;
+        underHalf = 1.45;
+    }
     for (i = 0; i < parts.ahead.length; i++) {
-        appendRibbon(underG, parts.ahead[i], 1.10, UNDERLAY, underOpt);
-        appendRibbon(glowG, parts.ahead[i], 1.85, GLOW, glowOpt);
-        appendRibbon(coreG, parts.ahead[i], 1.15, CORE, coreOpt);
+        appendRibbon(underG, parts.ahead[i], underHalf, UNDERLAY, underOpt);
+        appendRibbon(glowG, parts.ahead[i], glowHalf, glowCol, glowOpt);
+        appendRibbon(coreG, parts.ahead[i], coreHalf, CORE, coreOpt);
     }
     for (i = 0; i < parts.behind.length; i++) {
         appendRibbon(underG, parts.behind[i], 0.78, GREY_TAIL, tailOpt);
@@ -1094,15 +1173,17 @@ function capVertices(geom, maxV) {
 
 function buildScene(roads, routePts, opt) {
     opt = opt || {};
+    var style = opt.style || 'net';
     var windowOpt = {
         ahead: opt.ahead != null ? opt.ahead : 480,
         aheadFade: opt.aheadFade != null ? opt.aheadFade : 220,
         behind: opt.behind != null ? opt.behind : 52,
         side: opt.side != null ? opt.side : 280,
         sideFade: opt.sideFade != null ? opt.sideFade : 120,
-        cam: opt.cam || DEFAULT_CAMERA,
+        cam: opt.cam || cameraForStyle(style),
         vh: opt.vh || MESH_H,
         minPx: ROAD_MIN_PX,
+        style: style,
     };
     var aligned = opt.skipAlign ? { roads: roads || [], route: routePts || [], snap: { snapped: false } }
         : alignWorld(roads || [], routePts || []);
@@ -1116,8 +1197,11 @@ function buildScene(roads, routePts, opt) {
     var glowG = emptyGeom();
     var coreG = emptyGeom();
     var i;
-    for (i = 0; i < list.length; i++) {
-        appendRoadParts(roadsLow, roadsHighStroke, roadsHigh, list[i], windowOpt);
+    var minimal = opt.style === 'minimal';
+    if (!minimal) {
+        for (i = 0; i < list.length; i++) {
+            appendRoadParts(roadsLow, roadsHighStroke, roadsHigh, list[i], windowOpt);
+        }
     }
     appendRouteLayers(underlay, glowG, coreG, route, windowOpt);
     capVertices(roadsLow, 16000);
@@ -1467,10 +1551,15 @@ function partLook(which) {
     return { vs: ROAD_VS, fs: ROAD_FS, depth: 1, cull: 'none', blend: 'alpha' };
 }
 
-function mergeCamera(base) {
+function cameraForStyle(style) {
+    return (style === 'minimal') ? MINIMAL_CAMERA : DEFAULT_CAMERA;
+}
+
+function mergeCamera(base, style) {
+    var src = cameraForStyle(style);
     var c = {};
     var k;
-    for (k in DEFAULT_CAMERA) if (Object.prototype.hasOwnProperty.call(DEFAULT_CAMERA, k)) c[k] = DEFAULT_CAMERA[k];
+    for (k in src) if (Object.prototype.hasOwnProperty.call(src, k)) c[k] = src[k];
     if (base) for (k in base) if (Object.prototype.hasOwnProperty.call(base, k) && base[k] != null) c[k] = base[k];
     return c;
 }
@@ -1486,6 +1575,8 @@ module.exports = {
     ALL_PARTS: ALL_PARTS,
     UNIFORM_PARTS: UNIFORM_PARTS,
     DEFAULT_CAMERA: DEFAULT_CAMERA,
+    MINIMAL_CAMERA: MINIMAL_CAMERA,
+    cameraForStyle: cameraForStyle,
     MESH_W: MESH_W,
     MESH_H: MESH_H,
     GREY: GREY,
@@ -1494,6 +1585,9 @@ module.exports = {
     CORE: CORE,
     ROAD_MIN_PX: ROAD_MIN_PX,
     ROUTE_MIN_PX: ROUTE_MIN_PX,
+    ROUTE_MIN_PX_MINIMAL: ROUTE_MIN_PX_MINIMAL,
+    ROUTE_GLOW_MIN_PX: ROUTE_GLOW_MIN_PX,
+    ROUTE_GLOW_MIN_PX_MINIMAL: ROUTE_GLOW_MIN_PX_MINIMAL,
     ROUTE_START_AHEAD: ROUTE_START_AHEAD,
     buildScene: buildScene,
     carGeom: carGeom,

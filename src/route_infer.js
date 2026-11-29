@@ -513,8 +513,113 @@ function isFreshManual(location, now, maxAgeMs) {
     return age >= 0 && age < (maxAgeMs != null ? maxAgeMs : 6 * 3600 * 1000);
 }
 
+
+function headingPolyline(start, heading, metres, step) {
+    step = step || 16;
+    var out = [{ lat: start.lat, lon: start.lon }];
+    var n = Math.max(1, Math.ceil(metres / step));
+    var i;
+    for (i = 1; i <= n; i++) {
+        var p = coords.offsetGcj(start.lat, start.lon, heading, step * i);
+        out.push({ lat: p.lat, lon: p.lon });
+    }
+    return out;
+}
+
+function syntheticTurn(at, heading, angle, metres) {
+    var radius = 22;
+    var abs = Math.abs(angle) || 0;
+    var arcLen = Math.min(abs * Math.PI / 180 * radius, 48);
+    if (arcLen < 8) arcLen = 8;
+    var steps = Math.max(3, Math.round(arcLen / 6));
+    var out = [];
+    var lat = at.lat, lon = at.lon;
+    var i;
+    for (i = 1; i <= steps; i++) {
+        var h = coords.wrapHeading(heading + angle * (i / steps));
+        var p = coords.offsetGcj(lat, lon, h, arcLen / steps);
+        lat = p.lat;
+        lon = p.lon;
+        out.push({ lat: lat, lon: lon });
+    }
+    var tail = headingPolyline({ lat: lat, lon: lon }, coords.wrapHeading(heading + angle), metres || 160, 16);
+    return concatPts(out, tail.slice(1));
+}
+
+/**
+ * Always produce a forward preview from a pose: snap and walk the
+ * offline net, then turn by the guidance angle (or go straight). If
+ * the net cannot be snapped, dead-reckon along the current heading.
+ */
+function predictAhead(store, pose, maneuver, opt) {
+    opt = opt || {};
+    if (!pose || !isFinite(pose.lat) || !isFinite(pose.lon)) {
+        return { ok: false, reason: 'no-pose', pts: null };
+    }
+    var dist = metresOf(maneuver);
+    if (dist == null) dist = opt.defaultDist != null ? opt.defaultDist : 180;
+    if (dist > 900) dist = 900;
+    if (dist < 40) dist = 40;
+    var target = turnTarget(maneuver);
+    var window = {
+        ahead: Math.max(260, dist + 280),
+        behind: 80,
+        side: opt.side != null ? opt.side : 140,
+    };
+    var roads = store ? roadsFromStore(store, pose, window) : [];
+    var snap = roads.length ? snapToRoads(roads, pose, opt) : null;
+    var pts = null;
+    var reason = 'predicted';
+    var endH = pose.heading != null ? pose.heading : 0;
+    if (snap) {
+        var pre = followGraph(roads, snap, dist, {});
+        if (pre.pts && pre.pts.length >= 2 && pre.travelled >= dist * 0.35) {
+            pts = pre.pts;
+            if (pre.heading != null) endH = pre.heading;
+        }
+    }
+    if (!pts) {
+        pts = headingPolyline(pose, endH, dist, 16);
+        reason = 'dead-reckon';
+    }
+    var end = pts[pts.length - 1];
+    if (pts.length >= 2) endH = headingFromTo(pts[pts.length - 2], end);
+    var extend = opt.extend != null ? opt.extend : EXIT_EXTEND;
+    if (!isStraightish(target)) {
+        var exclude = snap && snap.road ? snap.road.id : null;
+        var exits = roads.length ? collectExits(roads, end, endH, exclude, JUNCTION_M + 16) : [];
+        var chosen = exits.length ? pickExit(exits, target, endH, null, Math.abs(target.angle) >= 160) : null;
+        if (chosen) {
+            pts = concatPts(pts, extendAlong(chosen.road, end, chosen.heading, extend));
+            reason = 'predicted-exit';
+        } else {
+            pts = concatPts(pts, syntheticTurn(end, endH, target.angle, extend));
+            reason = 'predicted-turn';
+        }
+    } else {
+        var more = headingPolyline(end, endH, 90, 16);
+        pts = concatPts(pts, more.slice(1));
+    }
+    if (!pts || pts.length < 2) return { ok: false, reason: 'short-predict', pts: null };
+    return { ok: true, reason: reason, pts: beautifyPts(pts), snap: snap, dist: dist, predicted: true };
+}
+
+function inferOrPredict(store, pose, maneuver, opt) {
+    var a = infer(store, pose, maneuver, opt);
+    if (a && a.ok && a.pts && a.pts.length >= 2) return a;
+    var b = predictAhead(store, pose, maneuver, opt);
+    if (b && b.ok) {
+        b.fallbackFrom = a && a.reason;
+        return b;
+    }
+    return a || b || { ok: false, reason: 'no-route', pts: null };
+}
+
 module.exports = {
     infer: infer,
+    predictAhead: predictAhead,
+    inferOrPredict: inferOrPredict,
+    headingPolyline: headingPolyline,
     snapToRoads: snapToRoads,
     pickExit: pickExit,
     turnTarget: turnTarget,
