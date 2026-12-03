@@ -1,6 +1,6 @@
-# bmw_hud_nav 2.4.8
+# bmw_hud_nav 2.4.9
 
-v2.4.8 defaults to a Li-style minimal ribbon (route + chevron + turn), keeps a green preview during CarPlay guidance without a full polyline, and stops in-view road cells from flickering off. v2.4.7 fixed the real HUD showing only a faint line (or a single point):
+v2.4.9 defaults to **路口简图**: a compact left-side 2.5D junction card with filled light-grey pavement, a modest green route (`#10F078`), a filled white chevron on the approach, and a curved turn badge + distance. Demo mode follows the real packed Hangzhou 秋涛路环岛. CarPlay guidance still keeps a green preview without a full polyline, and in-view road cells no longer flicker off. v2.4.8 stability is unchanged. v2.4.7 fixed the real HUD showing only a faint line (or a single point):
 road/glow shaders now use NDC layer UVs instead of `gl_FragCoord`, grey
 roads are brighter for the optical combiner, and Demo mode runs on real
 Hangzhou streets. v2.4.6 localised the settings page to Simplified Chinese and fixed
@@ -78,16 +78,15 @@ Schematic (v1 template) and Arrow-only modes are still in the settings page.
 
 - Rooted iDrive 7 / MGU with [mgu-store](https://github.com/robertnisipeanu/mgu-store)
 - `cluster-render` already installed (it comes with Maps on cluster / HUD Widgets)
-- This package: `bmw_hud_nav@2.4.8.tgz`, installed from a USB stick or
+- This package: `bmw_hud_nav@2.4.9.tgz`, installed from a USB stick or
   `deploy/hu install --artifact …`
 
 ## First-run (native car GPS, Auto)
 
 1. Install the package, open **HUD Nav** on the center display.
-2. Confirm **Render: Vector 3D** and **Location: Auto (Car GPS → Phone)**. Enable HUD.
-3. Turn on **Demo mode** once to check the picture on the windshield (built-in
-   interchange / S-curve / roundabout). Move X/Y and scale if needed, then
-   turn Demo off.
+2. Confirm **显示模式：路口简图** and **Location: Auto (Car GPS → Phone)**. Enable HUD.
+3. Turn on **演示模式** once to check the picture on the windshield (the packed
+   Hangzhou 秋涛路环岛). Move X/Y and scale if needed, then turn Demo off.
 4. Connect the iPhone to the car's Wi-Fi / hotspot. On the phone open
    `http://172.16.222.97:18777` (or the address shown on the status / hint
    line — it lists the head unit's current IPv4).
@@ -130,8 +129,9 @@ grep -iE "latitude|longitude|gnss|gps|heading" /etc/oap/someip/someip-interfaces
 
 Tiles live in `data/roads/` as GCJ-02. The package ships:
 
-- `demo.json` — the built-in demonstration interchange / S-curve / roundabout
-  (Shanghai-area coordinates, used by Demo mode)
+- `demo.json` — a built-in demonstration interchange / S-curve / roundabout
+  (fallback geometry). Demo mode prefers a real packed Hangzhou junction
+  (秋涛路环岛, `osm_4375910`) from the Zhejiang net
 - `index.json` + `chunks/c_*.json.gz` — Jiaxing + Hangzhou in full, plus
   a Zhejiang-wide arterial net, loaded lazily around the car
 

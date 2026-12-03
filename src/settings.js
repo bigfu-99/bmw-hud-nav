@@ -14,25 +14,25 @@ var DEFAULTS = {
     calibrate: false,
     contend: false,
     mode: 'minimal',     /* 'minimal' | 'vector-3d' | 'arrow-only' */
-    settingsRev: 2,
+    settingsRev: 3,
     locSource: 'auto',   /* 'auto' | 'car' | 'phone' | 'demo' */
     phonePort: 18777,
     phoneListen: true,
     x: 100,
-    y: 90,
+    y: 230,
     scale: 1,
     schematicX: 120,
     schematicY: 100,
     arrowX: 540,
     arrowY: 120,
     meshX: 100,
-    meshY: 90,
+    meshY: 230,
 };
 
 var MODE_DEFAULTS = {
-    minimal: { x: 100, y: 90 },
+    minimal: { x: 100, y: 230 },
     'vector-3d': { x: 100, y: 90 },
-    schematic: { x: 100, y: 90 }, /* legacy alias of minimal */
+    schematic: { x: 100, y: 230 }, /* legacy alias of minimal */
     'arrow-only': { x: 540, y: 120 },
 };
 
@@ -94,9 +94,20 @@ function sanitize(raw) {
     }
     var rev = typeof raw.settingsRev === 'number' ? raw.settingsRev : 0;
     if (rev < 2) {
-        /* One-time move from the old default (dense 3D net) to 极简路线. */
+        /* One-time move from the old default (dense 3D net) to the junction card. */
         if (s.mode === 'vector-3d' || s.mode === 'schematic') s.mode = 'minimal';
         s.settingsRev = 2;
+        rev = 2;
+    }
+    if (rev < 3) {
+        /* Drop the 2.4.8 first-person sash framing: sit the junction card
+           lower on the windshield, but only if the user still has the
+           stock (100, 90) placement. Explicit 3D stays 3D. */
+        if (s.mode === 'minimal' && s.x === 100 && s.y === 90) {
+            s.y = 230;
+            s.meshY = 230;
+        }
+        s.settingsRev = 3;
     } else {
         s.settingsRev = rev;
     }
@@ -228,7 +239,7 @@ function cycleLocSource(values) {
 function modeLabel(mode) {
     if (mode === 'arrow-only') return '仅箭头';
     if (mode === 'vector-3d') return '3D 路网';
-    return '极简路线';
+    return '路口简图';
 }
 
 function usesMesh(mode) {
@@ -246,7 +257,7 @@ function layerSize(values) {
     var s = sanitize(values);
     var mesh = usesMesh(s.mode);
     var bw = s.mode === 'arrow-only' ? 200 : (mesh ? 420 : 360);
-    var bh = s.mode === 'arrow-only' ? 130 : (mesh ? 220 : 170);
+    var bh = s.mode === 'arrow-only' ? 186 : (mesh ? 220 : 170);
     return {
         x: s.x,
         y: s.y,

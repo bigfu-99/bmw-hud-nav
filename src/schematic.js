@@ -253,6 +253,63 @@ function fillet(pts, opt) {
     return out.length >= 2 ? out : (pts || []).map(copyXy);
 }
 
+
+function knotSpanXy(ti, a, b, alpha) {
+    var d = hypot(b.x - a.x, b.y - a.y);
+    return ti + Math.pow(Math.max(d, 1e-6), alpha);
+}
+
+function lerpXy(a, b, ta, tb, t) {
+    if (Math.abs(tb - ta) < 1e-9) return copyXy(a);
+    var u = (t - ta) / (tb - ta);
+    return {
+        x: a.x + (b.x - a.x) * u,
+        y: a.y + (b.y - a.y) * u,
+        z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * u,
+    };
+}
+
+/**
+ * Closed centripetal Catmull-Rom. A 9-vertex OSM circus becomes one
+ * continuous oval instead of long chords with tiny corner fillets.
+ */
+function smoothClosedXy(pts, spacing, alpha) {
+    if (!pts || pts.length < 4) return (pts || []).map(copyXy);
+    spacing = spacing > 0 ? spacing : 2.2;
+    alpha = alpha == null ? 0.5 : alpha;
+    var src = [];
+    var i;
+    for (i = 0; i < pts.length; i++) src.push(copyXy(pts[i]));
+    if (isClosed(src, 2.5) && src.length > 1) src.pop();
+    if (src.length < 4) return (pts || []).map(copyXy);
+    var n = src.length;
+    var out = [];
+    var s, steps, t;
+    for (i = 0; i < n; i++) {
+        var p0 = src[(i - 1 + n) % n];
+        var p1 = src[i];
+        var p2 = src[(i + 1) % n];
+        var p3 = src[(i + 2) % n];
+        var t0 = 0;
+        var t1 = knotSpanXy(t0, p0, p1, alpha);
+        var t2 = knotSpanXy(t1, p1, p2, alpha);
+        var t3 = knotSpanXy(t2, p2, p3, alpha);
+        var seg = hypot(p2.x - p1.x, p2.y - p1.y);
+        steps = Math.max(3, Math.round(seg / spacing));
+        for (s = 0; s < steps; s++) {
+            t = t1 + (t2 - t1) * (s / steps);
+            var a1 = lerpXy(p0, p1, t0, t1, t);
+            var a2 = lerpXy(p1, p2, t1, t2, t);
+            var a3 = lerpXy(p2, p3, t2, t3, t);
+            var b1 = lerpXy(a1, a2, t0, t2, t);
+            var b2 = lerpXy(a2, a3, t1, t3, t);
+            out.push(lerpXy(b1, b2, t1, t2, t));
+        }
+    }
+    if (out.length) out.push(copyXy(out[0]));
+    return out.length >= 8 ? out : (pts || []).map(copyXy);
+}
+
 function defaultsForClass(cls) {
     if (cls === 'motorway') return { simplify: 6, radius: 36, spacing: 6 };
     if (cls === 'motorway_link' || cls === 'ramp' || cls === 'trunk_link') return { simplify: 4, radius: 28, spacing: 5 };
@@ -344,6 +401,42 @@ function beautifyGcj(pts, originLat, originLon, opt) {
     return out;
 }
 
+
+function smoothClosedCar(pts, spacing) {
+    if (!pts || pts.length < 4) return pts || [];
+    var xy = [];
+    var i;
+    for (i = 0; i < pts.length; i++) xy.push(carToXy(pts[i]));
+    var nice = smoothClosedXy(xy, spacing || 2.2);
+    var out = [];
+    for (i = 0; i < nice.length; i++) out.push(xyToCar(nice[i]));
+    return out;
+}
+
+function smoothClosedGcj(pts, originLat, originLon, spacing) {
+    var coords = require('./coords.js');
+    if (!pts || pts.length < 4) return pts || [];
+    var m = coords.metresPerDeg(originLat);
+    var xy = [];
+    var i, lat, lon, y;
+    for (i = 0; i < pts.length; i++) {
+        var p = pts[i];
+        if (Array.isArray(p)) { lon = p[0]; lat = p[1]; y = p[2] || 0; }
+        else { lon = p.lon; lat = p.lat; y = p.y || 0; }
+        xy.push({ x: (lon - originLon) * m.lon, y: (lat - originLat) * m.lat, z: y });
+    }
+    var nice = smoothClosedXy(xy, spacing || 3);
+    var out = [];
+    for (i = 0; i < nice.length; i++) {
+        out.push({
+            lon: originLon + nice[i].x / m.lon,
+            lat: originLat + nice[i].y / m.lat,
+            y: nice[i].z || 0,
+        });
+    }
+    return out;
+}
+
 function radiusForClass(cls) {
     return defaultsForClass(cls).radius;
 }
@@ -356,6 +449,9 @@ module.exports = {
     beautifyCar: beautifyCar,
     beautifyEn: beautifyEn,
     beautifyGcj: beautifyGcj,
+    smoothClosedXy: smoothClosedXy,
+    smoothClosedCar: smoothClosedCar,
+    smoothClosedGcj: smoothClosedGcj,
     defaultsForClass: defaultsForClass,
     radiusForClass: radiusForClass,
     isClosed: isClosed,

@@ -76,13 +76,15 @@ assert.strictEqual(back.mode, 'minimal');
 assert.strictEqual(back.x, 128);
 assert.strictEqual(back.arrowX, settings.MODE_DEFAULTS['arrow-only'].x);
 assert.strictEqual(settings.DEFAULTS.mode, 'minimal');
-assert.strictEqual(settings.modeLabel('minimal'), '极简路线');
+assert.strictEqual(settings.modeLabel('minimal'), '路口简图');
 assert.ok(settings.usesMesh('minimal') && settings.usesMesh('vector-3d') && !settings.usesMesh('arrow-only'));
 var migrated = settings.sanitize({ mode: 'vector-3d' });
 assert.strictEqual(migrated.mode, 'minimal');
-assert.strictEqual(migrated.settingsRev, 2);
+assert.strictEqual(migrated.settingsRev, 3);
+assert.strictEqual(migrated.y, 230);
 var kept = settings.sanitize({ mode: 'vector-3d', settingsRev: 2 });
 assert.strictEqual(kept.mode, 'vector-3d');
+assert.strictEqual(kept.settingsRev, 3);
 
 var sz = settings.layerSize({ mode: 'arrow-only', scale: 1, x: 540, y: 120 });
 assert.strictEqual(sz.w, render.ARROW_W);
@@ -105,5 +107,44 @@ for (y = 0; y < th; y++) {
 }
 assert.ok(hair === 0, 'no detached hairline past the measured width of 30m, got ' + hair);
 
-console.log('test_render: ok (' + cases.length + ' scenes + arrow-only + typography)');
+// Lane icon row: draw when guidance provides lanes, hide when it does not.
+function countLitBelow(buf, w, h, y0) {
+    var n = 0, y, x, i;
+    for (y = y0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            i = (y * w + x) * 4;
+            if (buf[i + 3] > 20) n++;
+        }
+    }
+    return n;
+}
+var noLane = render.renderFrame({
+    maneuver: { kind: 'roundabout', dir: 'LEFT', exit: 2, exitAngle: -60, side: 'LEFT', dist: '4', unit: 'm' },
+    arrowOnly: true, w: render.ARROW_W, h: render.ARROW_H,
+});
+var withLane = render.renderFrame({
+    maneuver: {
+        kind: 'roundabout', dir: 'LEFT', exit: 2, exitAngle: -60, side: 'LEFT', dist: '4', unit: 'm',
+        lanes: { lanes: [
+            { follow: 'STRAIGHT_ON', hi: true },
+            { follow: 'STRAIGHT_ON', hi: true },
+            { follow: 'STRAIGHT_ON', hi: true },
+            { follow: 'STRAIGHT_ON', hi: true },
+        ] },
+    },
+    arrowOnly: true, w: render.ARROW_W, h: render.ARROW_H,
+});
+var yLane = Math.floor(render.ARROW_H * 0.70);
+assert.ok(countLitBelow(withLane, render.ARROW_W, render.ARROW_H, yLane) > 80,
+    'lane row adds ink in the lower overlay when lane data is present');
+assert.ok(countLitBelow(noLane, render.ARROW_W, render.ARROW_H, yLane) < 20,
+    'lane row stays hidden when guidance has no lane data');
+var kNo = render.frameKey({ maneuver: { kind: 'turn', dir: 'LEFT', dist: '40', unit: 'm' }, arrowOnly: true });
+var kYes = render.frameKey({
+    maneuver: { kind: 'turn', dir: 'LEFT', dist: '40', unit: 'm', lanes: { lanes: [{ follow: 'STRAIGHT_ON', hi: true }] } },
+    arrowOnly: true,
+});
+assert.notStrictEqual(kNo, kYes, 'frameKey changes when lanes appear');
+
+console.log('test_render: ok (' + cases.length + ' scenes + arrow-only + typography + lanes)');
 

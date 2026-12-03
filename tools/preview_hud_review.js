@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Review stills for v2.4.8: Li-style minimal ribbon on a 1:1 iDrive 7 HUD Hangzhou live demo on a 1:1 iDrive 7 HUD
- * (800×480), composited onto a pure black plate and a daytime windshield.
+ * Review stills for v2.4.9: compact junction card from a real Hangzhou
+ * packed-road intersection, composited onto a 1:1 iDrive 7 HUD (800×480)
+ * black plate and a daytime windshield.
  *
  *   node tools/preview_hud_review.js
  */
@@ -18,7 +19,7 @@ var OUT = path.join(ROOT, 'preview');
 var HUD_W = 800;
 var HUD_H = 480;
 var MESH_X = 100;
-var MESH_Y = 90;
+var MESH_Y = 230;
 var MESH_W = mesh.MESH_W; /* 420 */
 var MESH_H = mesh.MESH_H; /* 220 */
 
@@ -149,47 +150,103 @@ function overAdditive(dst, dw, dh, src, sw, sh, x0, y0) {
     }
 }
 
-function renderHangzhou(w, h, pose, routePts, store) {
+function renderView(w, h, pose, routePts, store) {
     var q = store.query(pose);
     var route = store.routeToLocal(pose, routePts);
     var cam = mesh.mergeCamera(null, 'minimal');
     var scene = mesh.buildScene(q.roads, route, { cam: cam, vh: h, style: 'minimal' });
+    cam = (scene.window && scene.window.cam) || cam;
     var buf = Buffer.alloc(w * h * 4);
     mesh.rasterize(scene, cam, w, h, buf, null, { ssaa: 2 });
-    return { buf: buf, roads: q.count, route: route.length };
+    return { buf: buf, roads: q.count, route: route.length, scene: scene };
 }
+
+function composeHud(drawn, maneuver, glass) {
+    var aw = render.ARROW_W;
+    var ah = render.ARROW_H;
+    var arrow = render.renderFrame({ maneuver: maneuver, arrowOnly: true, w: aw, h: ah });
+    var dst = glass ? dayWindshield(HUD_W, HUD_H) : Buffer.alloc(HUD_W * HUD_H * 4);
+    var blit = glass ? overAdditive : over;
+    blit(dst, HUD_W, HUD_H, drawn.buf, MESH_W, MESH_H, MESH_X, MESH_Y);
+    blit(dst, HUD_W, HUD_H, arrow, aw, ah, HUD_W - aw - 18, Math.round((HUD_H - ah) * 0.40));
+    return dst;
+}
+
 
 if (!fs.existsSync(OUT)) fs.mkdirSync(OUT);
 
 var store = new RoadStore({ log: { info: function () {}, warn: console.warn } });
 store.loadDir();
-var live = world.prepareLiveDemo(store, 400);
+var live = world.prepareLiveDemo(store, 600);
 if (!live || !live.ok) {
-    console.error('prepareLiveDemo failed', live);
+    console.error('prepareLiveDemo failed: ' + ((live && live.reason) || 'unknown'));
     process.exit(1);
 }
-/* Prefer a pose whose upcoming path actually bends right ~120 m, so the
-   badge and the green line agree. Fall back to mid-drive + the derived
-   maneuver when no right turn is on this stretch. */
-var picked = world.findPoseWithTurn(live.routePts, live.motionPath, true);
-var mid = picked.pose;
-store.ensureAround(mid);
-var drawn = renderHangzhou(MESH_W, MESH_H, mid, live.routePts, store);
-var maneuver = picked.maneuver;
-var arrow = render.renderFrame({ maneuver: maneuver, arrowOnly: true, w: 200, h: 130 });
 
-var black = Buffer.alloc(HUD_W * HUD_H * 4);
-over(black, HUD_W, HUD_H, drawn.buf, MESH_W, MESH_H, MESH_X, MESH_Y);
-over(black, HUD_W, HUD_H, arrow, 200, 130, HUD_W - 200 - 22, Math.round((HUD_H - 130) * 0.38));
-writePng(path.join(OUT, 'hud_black_800x480.png'), HUD_W, HUD_H, black);
+function frameFrom(pose, routePts, maneuver) {
+    store.ensureAround(pose);
+    var drawn = renderView(MESH_W, MESH_H, pose, routePts, store);
+    return { pose: pose, maneuver: maneuver, drawn: drawn };
+}
 
-var glass = dayWindshield(HUD_W, HUD_H);
-overAdditive(glass, HUD_W, HUD_H, drawn.buf, MESH_W, MESH_H, MESH_X, MESH_Y);
-overAdditive(glass, HUD_W, HUD_H, arrow, 200, 130, HUD_W - 200 - 22, Math.round((HUD_H - 130) * 0.38));
-writePng(path.join(OUT, 'hud_windshield_day_800x480.png'), HUD_W, HUD_H, glass);
+function badgeOf(man) {
+    if (!man || !man.dir) return '?';
+    return man.dir + ' ' + man.dist + (man.unit || '');
+}
 
-writePng(path.join(OUT, 'mesh_black_420x220.png'), MESH_W, MESH_H, drawn.buf);
+var rbtMan = world.maneuverFromRoute(live.routePts, live.pose, 120);
+if (rbtMan && live.junctionKind === 'roundabout') rbtMan.kind = 'roundabout';
+if (rbtMan && rbtMan.lanes) delete rbtMan.lanes;
+var rbt = frameFrom(live.pose, live.routePts, rbtMan);
+writePng(path.join(OUT, 'hud_black_800x480.png'), HUD_W, HUD_H, composeHud(rbt.drawn, rbt.maneuver, false));
+writePng(path.join(OUT, 'hud_windshield_day_800x480.png'), HUD_W, HUD_H, composeHud(rbt.drawn, rbt.maneuver, true));
+writePng(path.join(OUT, 'mesh_black_420x220.png'), MESH_W, MESH_H, rbt.drawn.buf);
 
-console.log('hangzhou demo: ' + live.roadName + ' (' + live.roadClass + '), nearby=' + live.roadCount +
-    ', routePts=' + live.routePts.length + ', meshRoads=' + drawn.roads +
-    ', badge=' + maneuver.dir + ' ' + maneuver.dist + (maneuver.unit || ''));
+/* A second real pose on the same packed route (or the first clear
+   turn along the motion path). Never invent a lane row. */
+var turnPick = world.findPoseWithTurn(live.routePts, live.motionPath, true);
+var turnPose = (turnPick && turnPick.pose) || live.pose;
+var turnMan = (turnPick && turnPick.maneuver) || rbtMan;
+/* Prefer a closer turn (40–100 m) so the card still reads as a junction. */
+if (live.motionPath && live.motionPath.length) {
+    var i, rec, metres, along, hd, best = null, bestScore = 1e9;
+    var startPt = live.routePts[0];
+    var coords = require('../src/coords.js');
+    for (i = 0; i < live.motionPath.length; i++) {
+        rec = world.maneuverFromRoute(live.routePts, live.motionPath[i], 120);
+        if (!rec || rec.dir === 'STRAIGHT_ON') continue;
+        if (/UTURN/.test(rec.dir || '')) continue;
+        if (rec.delta != null && Math.abs(rec.delta) > 120) continue;
+        metres = (rec.unit === 'km' ? parseFloat(rec.dist) * 1000 : parseFloat(rec.dist)) || 0;
+        along = coords.distanceGcj(startPt.lat, startPt.lon, live.motionPath[i].lat, live.motionPath[i].lon);
+        hd = live.motionPath[i].heading || 0;
+        /* Stay on the south approach (not mid-ring, not so far back
+           that a side road sits under the chevron). */
+        if (along > 80) continue;
+        if (!(hd <= 20 || hd >= 340)) continue;
+        if (metres < 40 || metres > 70) continue;
+        var score = Math.abs(metres - 50);
+        if (score < bestScore) { bestScore = score; best = { pose: live.motionPath[i], maneuver: rec }; }
+    }
+    if (best) { turnPose = best.pose; turnMan = best.maneuver; }
+    else { turnPose = live.pose; turnMan = rbtMan; }
+}
+
+if (turnMan && turnMan.lanes) delete turnMan.lanes;
+if (turnMan && live.junctionKind === 'roundabout') turnMan.kind = 'roundabout';
+var turn = frameFrom(turnPose, live.routePts, turnMan);
+writePng(path.join(OUT, 'hud_turn_black_800x480.png'), HUD_W, HUD_H, composeHud(turn.drawn, turn.maneuver, false));
+writePng(path.join(OUT, 'hud_turn_windshield_day_800x480.png'), HUD_W, HUD_H, composeHud(turn.drawn, turn.maneuver, true));
+
+console.log('junction: ' + (live.junctionName || live.roadName || '?')
+    + '  id=' + (live.junctionId || '')
+    + '  GCJ-02 ' + Number(live.lat).toFixed(5) + ', ' + Number(live.lon).toFixed(5)
+    + (live.radius ? '  r=' + Number(live.radius).toFixed(1) + 'm' : '')
+    + '  entry=' + (live.entryName || '?')
+    + '  exit=' + (live.exitName || '?'));
+console.log('roundabout: nearby=' + rbt.drawn.roads + ', route=' + rbt.drawn.route + ', badge=' + badgeOf(rbt.maneuver)
+    + '  pose=' + Number(live.pose.lat).toFixed(5) + ',' + Number(live.pose.lon).toFixed(5)
+    + '  h=' + Number(live.pose.heading).toFixed(1));
+console.log('turn: nearby=' + turn.drawn.roads + ', route=' + turn.drawn.route + ', badge=' + badgeOf(turn.maneuver)
+    + '  pose=' + Number(turn.pose.lat).toFixed(5) + ',' + Number(turn.pose.lon).toFixed(5)
+    + '  h=' + Number(turn.pose.heading || 0).toFixed(1));

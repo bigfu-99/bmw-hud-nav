@@ -220,7 +220,7 @@ ok(s.locSource === 'auto', 'DEFAULTS.locSource is auto');
 ok(settings.locLabel('auto', 18777) === '自动（车机优先）', 'locLabel auto');
 ok(settings.locLabel('car') === '仅车机 GPS', 'locLabel car');
 ok(settings.modeLabel('vector-3d') === '3D 路网', 'modeLabel 3d');
-ok(settings.modeLabel('minimal') === '极简路线', 'modeLabel minimal');
+ok(settings.modeLabel('minimal') === '路口简图', 'modeLabel minimal');
 ok(settings.modeLabel('arrow-only') === '仅箭头', 'modeLabel arrow');
 var cycled = settings.cycleLocSource(s);
 ok(cycled.locSource === 'car', 'cycle auto → car');

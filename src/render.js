@@ -12,7 +12,7 @@
 var CANVAS_W = 360;
 var CANVAS_H = 170;
 var ARROW_W = 200;
-var ARROW_H = 130;
+var ARROW_H = 186;
 
 var GREEN_R = 0x10;
 var GREEN_G = 0xF0;
@@ -827,10 +827,29 @@ function arrowPts(cx, cy, size, cls) {
     }
 
     if (type === 'slight') {
+        /* Smooth curved shaft, clearly bent — a two-segment polyline
+           with a shallow dog-leg was reading as a straight arrow. */
+        var slight = [P(0, 20)];
+        var si, sa, sR = 16;
+        for (si = 0; si <= 14; si++) {
+            sa = (si / 14) * Math.PI * 0.62;
+            slight.push(P(
+                (sR - Math.cos(sa) * sR),
+                6 - Math.sin(sa) * sR
+            ));
+        }
+        var sTip = slight[slight.length - 1];
+        var sPrev = slight[slight.length - 3];
+        var sdx = sTip.x - sPrev.x, sdy = sTip.y - sPrev.y;
+        var sl = Math.sqrt(sdx * sdx + sdy * sdy) || 1;
+        sdx /= sl; sdy /= sl;
+        var snx = -sdy, sny = sdx;
+        var sBackX = sTip.x - sdx * 11 * k;
+        var sBackY = sTip.y - sdy * 11 * k;
         return { lines: [
-            flipAll([P(0, 20), P(0, 4), P(10, -16)]),
-            flipAll([P(10, -16), P(-1, -10)]),
-            flipAll([P(10, -16), P(14, -3)]),
+            flipAll(slight),
+            flipAll([{ x: sTip.x, y: sTip.y }, { x: sBackX + snx * 7.5 * k, y: sBackY + sny * 7.5 * k }]),
+            flipAll([{ x: sTip.x, y: sTip.y }, { x: sBackX - snx * 7.5 * k, y: sBackY - sny * 7.5 * k }]),
         ] };
     }
 
@@ -880,9 +899,35 @@ function arrowPts(cx, cy, size, cls) {
     }
 
     if (type === 'roundabout') {
-        /* Ring is drawn around a slightly raised centre so the short
-           entry stem does not pull the visual weight to the floor. */
-        return { roundabout: true, bearing: roundaboutExitBearing(cls), k: k, cx: cx, cy: cy - 3 * k };
+        /* Simple curved arrow like the windshield photo: a vertical
+           stem that bends toward the exit, with a chevron at the tip.
+           Not a ring-and-exit glyph. */
+        var side = s < 0 ? -1 : 1;
+        var R = 14;
+        var shaft = [P(0, 20), P(0, 4)];
+        var i, a, span;
+        span = Math.PI * 0.70;
+        for (i = 0; i <= 16; i++) {
+            a = (i / 16) * span;
+            shaft.push(P(
+                side * (R - Math.cos(a) * R),
+                4 - Math.sin(a) * R
+            ));
+        }
+        var tip = shaft[shaft.length - 1];
+        var prev = shaft[shaft.length - 3];
+        var dx = tip.x - prev.x;
+        var dy = tip.y - prev.y;
+        var len = Math.sqrt(dx * dx + dy * dy) || 1;
+        dx /= len; dy /= len;
+        var nx = -dy, ny = dx;
+        var backX = tip.x - dx * 12 * k;
+        var backY = tip.y - dy * 12 * k;
+        return { lines: [
+            shaft,
+            [{ x: tip.x, y: tip.y }, { x: backX + nx * 8 * k, y: backY + ny * 8 * k }],
+            [{ x: tip.x, y: tip.y }, { x: backX - nx * 8 * k, y: backY - ny * 8 * k }],
+        ] };
     }
 
     if (type === 'highway_out' || type === 'fork' || type === 'highway_in') {
@@ -953,7 +998,87 @@ function drawCalFrame(data, w, h) {
  *   idleMark        when empty, draw a very faint waiting triangle
  */
 
+function laneList(m) {
+    var row = m && m.lanes && m.lanes.lanes;
+    if (!row || !row.length) return null;
+    return row.length > 8 ? row.slice(0, 8) : row;
+}
+
+function laneKey(m) {
+    var rows = laneList(m);
+    if (!rows) return '';
+    var i, s = '', l;
+    for (i = 0; i < rows.length; i++) {
+        l = rows[i] || {};
+        if (i) s += ',';
+        s += (l.hi ? '*' : '') + (l.follow || 'NONE');
+    }
+    return s;
+}
+
+function laneDirAngle(follow) {
+    var d = follow || 'STRAIGHT_ON';
+    if (d === 'SLIGHT_LEFT') return -28;
+    if (d === 'LEFT') return -55;
+    if (d === 'HARD_LEFT') return -90;
+    if (d === 'UTURN_LEFT') return -150;
+    if (d === 'SLIGHT_RIGHT') return 28;
+    if (d === 'RIGHT') return 55;
+    if (d === 'HARD_RIGHT') return 90;
+    if (d === 'UTURN_RIGHT') return 150;
+    return 0;
+}
+
+/** Flat icon-row arrow (not a 3D lane model). Bright when highlighted. */
+function drawLaneArrow(data, w, h, cx, cy, size, follow, bright) {
+    var ang = laneDirAngle(follow) * Math.PI / 180;
+    var a = bright ? 1 : 0.90;
+    var r = bright ? 255 : 168;
+    var g = bright ? 255 : 168;
+    var b = bright ? 255 : 172;
+    var shaft = size * 0.42;
+    var head = size * 0.38;
+    var half = size * 0.13;
+    var wing = size * 0.30;
+    /* Screen y grows down; angle 0 points up. */
+    var ux = Math.sin(ang);
+    var uy = -Math.cos(ang);
+    var px = -uy;
+    var py = ux;
+    var tipX = cx + ux * shaft;
+    var tipY = cy + uy * shaft;
+    var baseX = cx - ux * shaft * 0.72;
+    var baseY = cy - uy * shaft * 0.72;
+    var neckX = tipX - ux * head;
+    var neckY = tipY - uy * head;
+    strokePolyline(data, w, h,
+        [{ x: baseX, y: baseY }, { x: neckX, y: neckY }],
+        Math.max(2.2, size * 0.16), r, g, b, a, null);
+    fillTriangle(data, w, h,
+        tipX, tipY,
+        neckX + px * wing, neckY + py * wing,
+        neckX - px * wing, neckY - py * wing,
+        r, g, b, a);
+}
+
+function drawLaneRow(data, w, h, cx, cy, lanes) {
+    if (!lanes || !lanes.length) return;
+    var n = lanes.length;
+    var size = Math.max(16, Math.min(26, w * 0.11));
+    var gap = Math.max(6, size * 0.42);
+    var total = n * size + (n - 1) * gap;
+    var x0 = cx - total * 0.5 + size * 0.5;
+    var i, l, follow, hi;
+    for (i = 0; i < n; i++) {
+        l = lanes[i] || {};
+        follow = l.follow && l.follow !== 'NONE' ? l.follow : ((l.others && l.others[0]) || 'STRAIGHT_ON');
+        hi = !!l.hi;
+        drawLaneArrow(data, w, h, x0 + i * (size + gap), cy, size, follow, hi);
+    }
+}
+
 function splitDistLabel(dist) {
+
     if (!dist) return { num: '', unit: '' };
     var m = String(dist).match(/^([0-9.]+)(.*)$/);
     if (!m) return { num: String(dist), unit: '' };
@@ -964,12 +1089,8 @@ function drawManeuverBadge(data, w, h, cx, cy, cls, dist, arrowSize, digitPx) {
     var size = (arrowSize || Math.min(w, h) * 0.42) * 0.96;
     var px = digitPx || Math.max(22, size * 0.58);
     var parts = splitDistLabel(dist);
-    var unitGap = 4;
-    var textW = 0;
-    if (parts.num) {
-        textW = fontAtlas.measure(parts.num, px);
-        if (parts.unit) textW += unitGap + fontAtlas.measure(parts.unit, px);
-    }
+    var label = (parts.num || '') + (parts.unit || '');
+    var textW = label ? fontAtlas.measure(label, px) : 0;
     var gap = Math.max(10, size * 0.18);
     var total = size + (textW ? gap + textW : 0);
     var left = cx - total * 0.5;
@@ -979,14 +1100,10 @@ function drawManeuverBadge(data, w, h, cx, cy, cls, dist, arrowSize, digitPx) {
     var scrimH = Math.max(size * 0.52, px * 0.62) + Math.max(12, size * 0.22);
     drawPillScrim(data, w, h, cx, cy, scrimW, scrimH);
     drawArrow(data, w, h, arrowCx, arrowCy, size, cls);
-    if (parts.num) {
+    if (label) {
         var tx = left + size + gap;
         var baseline = cy + px * 0.28 + 5;
-        fontAtlas.draw(data, w, h, parts.num, tx, baseline, px, 255, 255, 255, 1, 'left');
-        if (parts.unit) {
-            var numW = fontAtlas.measure(parts.num, px);
-            fontAtlas.draw(data, w, h, parts.unit, tx + numW + unitGap, baseline, px, 255, 255, 255, 1, 'left');
-        }
+        fontAtlas.draw(data, w, h, label, tx, baseline, px, 255, 255, 255, 1, 'left');
     }
     return total;
 }
@@ -1027,16 +1144,22 @@ function renderFrame(options) {
         }
 
         var dist = formatDistance(m);
+        var lanes = laneList(m);
         if (arrowOnly) {
-            var badgeSize = Math.min(h * 0.62, 86);
-            var digitPx = Math.max(28, Math.min(44, h * 0.34));
-            drawManeuverBadge(data, w, h, w * 0.50, h * 0.50, cls, dist, badgeSize, digitPx);
+            var badgeSize = Math.min(h * 0.42, 86);
+            var digitPx = Math.max(28, Math.min(44, h * 0.24));
+            var badgeCy = h * 0.36;
+            drawManeuverBadge(data, w, h, w * 0.50, badgeCy, cls, dist, badgeSize, digitPx);
+            if (lanes) drawLaneRow(data, w, h, w * 0.50, h * 0.78, lanes);
         } else {
             var infoCx = layout.infoX + layout.infoW * 0.50;
-            var infoCy = layout.mapY + layout.mapH * 0.48;
+            var infoCy = layout.mapY + layout.mapH * (lanes ? 0.40 : 0.48);
             var arrowSize = Math.min(layout.infoW * 0.62, layout.mapH * 0.42, 70);
             var digitPx2 = Math.max(20, Math.min(32, layout.infoW * 0.26));
             drawManeuverBadge(data, w, h, infoCx, infoCy, cls, dist, arrowSize, digitPx2);
+            if (lanes) {
+                drawLaneRow(data, w, h, infoCx, infoCy + arrowSize * 0.72, lanes);
+            }
         }
     } catch (err) {
         // never throw out of a render: a bad frame is better than a dead app
@@ -1060,6 +1183,7 @@ function frameKey(options) {
         opt.arrowOnly ? 1 : 0,
         m ? formatDistance(m) : '',
         maneuverKey(m),
+        laneKey(m),
         bucket,
         opt.idleMark ? 1 : 0,
     ].join('|');
@@ -1082,6 +1206,7 @@ module.exports = {
     progressFromMetres: progressFromMetres,
     classify: classify,
     maneuverKey: maneuverKey,
+    laneKey: laneKey,
     createCanvas: createCanvas,
     layoutOf: layoutOf,
 };

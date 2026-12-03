@@ -38,7 +38,7 @@ fs.writeFileSync(path.join(stubRoot, 'core', 'OnlineApp.js'), [
     "        super();",
     "        this.rhmiApplication = null;",
     "        this.startReason = 'ENTRY_POINT';",
-    "        this._packageJson = { version: '2.4.8', name: 'bmw_hud_nav' };",
+    "        this._packageJson = { version: '2.4.9', name: 'bmw_hud_nav' };",
     "        global.__hudNavConstructed = (global.__hudNavConstructed || 0) + 1;",
     "    }",
     "    start() {",

@@ -84,6 +84,8 @@ function HudController(opts) {
         this._warn('live demo: ' + (eLive && eLive.message || eLive));
         this._liveDemo = null;
     }
+    /* Only inject the authored fallback circus when the packed
+       Zhejiang roads could not yield a real Hangzhou junction. */
     if (!(this._liveDemo && this._liveDemo.ok)) {
         try {
             this._store.addSet(world.toJson());
@@ -106,9 +108,7 @@ function HudController(opts) {
         },
         signals: opts && opts.signals,
     });
-    this._demoPath = (this._liveDemo && this._liveDemo.ok && this._liveDemo.motionPath)
-        ? this._liveDemo.motionPath
-        : world.motionPath(600);
+    this._demoPath = this._demoMotionPath();
     this._demoPathT0 = 0;
     this._applyLocSource();
     this._geomRoute = [];
@@ -120,11 +120,7 @@ HudController.prototype._applyLocSource = function () {
     this._location.setSource(wanted);
     if (wanted === 'demo') {
         if (this._location.setSmoothing) this._location.setSmoothing(0.045);
-        if (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts) {
-            this._location.setRoute(this._liveDemo.routePts, 'demo-hangzhou', 'GCJ-02', { source: 'demo' });
-        } else {
-            this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
-        }
+        this._location.setRoute(this._demoRoutePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
     } else {
         if (this._location.setSmoothing) this._location.setSmoothing(0.065);
         var src = this._location.routeSource ? this._location.routeSource() : '';
@@ -465,13 +461,33 @@ HudController.prototype._dropLayers = function () {
     this._dropMesh();
 };
 
+HudController.prototype._liveDemoOk = function () {
+    return this._liveDemo && this._liveDemo.ok ? this._liveDemo : null;
+};
+
+HudController.prototype._demoRoutePts = function () {
+    var live = this._liveDemoOk();
+    if (live && live.routePts && live.routePts.length >= 2) return live.routePts;
+    return world.routePts();
+};
+
+HudController.prototype._demoMotionPath = function () {
+    var live = this._liveDemoOk();
+    if (live && live.motionPath && live.motionPath.length >= 2) return live.motionPath;
+    return (world.junctionMotionPath || world.motionPath)(600);
+};
+
 HudController.prototype._demoManeuver = function (now) {
     var pose = this._location && this._location.pose ? this._location.pose() : null;
-    var route = (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts)
-        ? this._liveDemo.routePts
-        : (this._location && this._location.route ? this._location.route() : null);
+    var route = (this._location && this._location.route ? this._location.route() : null)
+        || this._demoRoutePts();
     if (route && route.length >= 2 && pose && world.maneuverFromRoute) {
-        return world.maneuverFromRoute(route, pose, 120);
+        var derived = world.maneuverFromRoute(route, pose, 120);
+        var live = this._liveDemoOk();
+        if (derived && live && live.junctionKind === 'roundabout') derived.kind = 'roundabout';
+        /* Never invent a lane row: only show one when real lane data exists. */
+        if (derived && derived.lanes) delete derived.lanes;
+        return derived;
     }
     if (!this._demoStarted) this._demoStarted = now;
     var elapsed = now - this._demoStarted;
@@ -519,11 +535,7 @@ HudController.prototype._feedDemoLocation = function (now) {
         crs: 'GCJ-02', source: 'demo', ts: now,
     }, 'demo');
     if (!this._location.route() || !this._location.route().length) {
-        if (this._liveDemo && this._liveDemo.ok && this._liveDemo.routePts) {
-            this._location.setRoute(this._liveDemo.routePts, 'demo-hangzhou', 'GCJ-02', { source: 'demo' });
-        } else {
-            this._location.setRoute(world.routePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
-        }
+        this._location.setRoute(this._demoRoutePts(), 'demo-main', 'GCJ-02', { source: 'demo' });
     }
 };
 
@@ -599,6 +611,7 @@ HudController.prototype._rebuildGeom = function (pose, now) {
     var style = ((this._settings && this._settings.mode) === 'vector-3d') ? 'net' : 'minimal';
     var cam = mesh.mergeCamera(null, style);
     var scene = mesh.buildScene(q.roads, localRoute, { style: style, cam: cam });
+    this._sceneCam = (scene.window && scene.window.cam) || cam;
     this._lastRoadCount = q.count;
     this._lastRouteCount = localRoute.length;
     var uploads = [
@@ -677,7 +690,7 @@ HudController.prototype._tickVector = function (now, maneuver) {
         try {
             this._applyFollow(this._followForPose(pose));
             var style = ((this._settings && this._settings.mode) === 'vector-3d') ? 'net' : 'minimal';
-            this._cr.set(this._meshRef, this._meshOpts(mesh.mergeCamera(null, style)));
+            this._cr.set(this._meshRef, this._meshOpts(this._sceneCam || mesh.mergeCamera(null, style)));
         } catch (e) {
             this._warn('mesh set: ' + (e && e.message || e));
         }

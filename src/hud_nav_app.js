@@ -124,7 +124,7 @@ class HudNavApp extends OnlineApp {
 
     _appInitialized() {
         var self = this;
-        var ver = (this._packageJson && this._packageJson.version) || '2.4.8';
+        var ver = (this._packageJson && this._packageJson.version) || '2.4.9';
         try {
             var loaded = settings.load(this);
             this._values = loaded.values;
@@ -479,7 +479,7 @@ class HudNavApp extends OnlineApp {
             this._write(TITLE_NAME, 'HUD 导航');
             this._write(HEAD_HUD, '抬头显示');
             this._write(ENABLE_NAME, '开关：' + (v.enabled ? '已开启' : '已关闭'));
-            this._write(DEMO_NAME, '演示模式：' + (v.demo ? '开' : '关') + '（无定位时预览极简路线）');
+            this._write(DEMO_NAME, '演示模式：' + (v.demo ? '开' : '关') + '（无定位时预览路口简图）');
             this._write(CAL_NAME, '显示校准框：' + (v.calibrate ? '开' : '关'));
             this._write(CONTEND_NAME, '被原厂弹窗盖住时继续显示：' + (v.contend ? '开' : '关'));
             this._write(MODE_NAME, '显示模式：' + settings.modeLabel(v.mode));
@@ -569,7 +569,7 @@ class HudNavApp extends OnlineApp {
             return '抬头显示已关闭。打开「开关」后离开本页，画面仍会继续显示。';
         }
         if (!v.demo && !(st && st.pose && st.pose.lat != null)) {
-            return '未获取到车机定位，无法画出导航路线。地下车库或刚启动时很常见。请打开「演示模式」先预览极简路线；把车开到开阔处后会自动用上车机 GPS。';
+            return '未获取到车机定位，无法画出导航路线。地下车库或刚启动时很常见。请打开「演示模式」先预览路口简图；把车开到开阔处后会自动用上车机 GPS。';
         }
         if (st && st.roadTiles && st.roadTiles.loadError && !(st.roadTiles.indexedRoads)) {
             return '离线道路数据没有找到，所以抬头显示只有自车标记。请重新从商店更新本应用。';
@@ -583,11 +583,11 @@ class HudNavApp extends OnlineApp {
             return '仅箭头模式：不画前方路线，只保留转向箭头和剩余距离。';
         }
         if (v.mode === 'vector-3d') {
-            if (v.demo) return '演示模式已打开：正在以 3D 路网预览杭州道路。关闭演示后会改用车机或手机定位。' + addrs;
-            return '3D 路网模式会显示附近灰色街道作参照。默认的「极简路线」只保留发光路线和转向。' + addrs;
+            if (v.demo) return '演示模式已打开：正在预览路口简图（环岛与转弯）。关闭演示后会改用车机或手机定位。' + addrs;
+            return '3D 路网模式会显示附近灰色街道。默认的「路口简图」只保留当前路口附近的参照路、发光路线和转向。' + addrs;
         }
         if (v.demo) {
-            return '演示模式已打开：抬头显示正在预览极简前方路线。关闭演示后会改用车机或手机定位。' + addrs;
+            return '演示模式已打开：抬头显示正在预览路口简图。关闭演示后会改用车机或手机定位。' + addrs;
         }
         if (v.locSource === 'phone') {
             return '只用手机定位，请把位置推到端口 ' + (v.phonePort || 18777) + '。打开 CarPlay 高德导航后会画出前方路线。' + addrs;
@@ -595,7 +595,7 @@ class HudNavApp extends OnlineApp {
         if (v.locSource === 'car') {
             return '只用车机 GPS。开到开阔处等待定位，再打开 CarPlay 高德，抬头显示会画出前方路线。' + addrs;
         }
-        return '极简路线：风挡上主要显示前方发光路线、自车箭头和转向距离。自动定位优先用车机 GPS。打开 CarPlay 高德即可画出路线。' + addrs;
+        return '路口简图：风挡左侧显示当前路口附近的浅色道路、发光路线、自车箭头和转向距离。自动定位优先用车机 GPS。打开 CarPlay 高德即可画出路线。' + addrs;
     }
 
     _startUiTick() {

@@ -69,6 +69,77 @@ function widthOf(road) {
     return CLASS_WIDTH[c] || 4.4;
 }
 
+var SKIP_RING_CLASS = {
+    motorway: 1,
+    motorway_link: 1,
+    trunk_link: 1,
+    primary_link: 1,
+    secondary_link: 1,
+    tertiary_link: 1,
+    ramp: 1,
+};
+
+/**
+ * OSM usually tags a circus as highway=primary (etc.) + junction=roundabout.
+ * The packed Zhejiang extract kept only the highway class, so a real
+ * Hangzhou ring would otherwise look like a nameless unclassified loop.
+ * Detect a compact, nearly circular closed way (12–90 m radius) and
+ * promote it so the junction card can follow real geometry.
+ * pts are GCJ-02 {lat,lon} or [lon,lat].
+ */
+function looksLikeRoundabout(pts) {
+    if (!pts || pts.length < 8) return false;
+    var xy = [];
+    var i, lat, lon, lat0, lon0;
+    for (i = 0; i < pts.length; i++) {
+        if (Array.isArray(pts[i])) { lon = pts[i][0]; lat = pts[i][1]; }
+        else { lon = pts[i].lon; lat = pts[i].lat; }
+        if (!isFinite(lat) || !isFinite(lon)) continue;
+        if (lat0 == null) { lat0 = lat; lon0 = lon; }
+        xy.push({ lat: lat, lon: lon });
+    }
+    if (xy.length < 8 || lat0 == null) return false;
+    var m = coords.metresPerDeg(lat0);
+    var ptsM = [];
+    var cx = 0, cy = 0;
+    for (i = 0; i < xy.length; i++) {
+        var x = (xy[i].lon - lon0) * m.lon;
+        var y = (xy[i].lat - lat0) * m.lat;
+        ptsM.push({ x: x, y: y });
+        cx += x; cy += y;
+    }
+    cx /= ptsM.length; cy /= ptsM.length;
+    var rSum = 0, r2 = 0, plen = 0;
+    for (i = 0; i < ptsM.length; i++) {
+        var d = Math.sqrt((ptsM[i].x - cx) * (ptsM[i].x - cx) + (ptsM[i].y - cy) * (ptsM[i].y - cy));
+        rSum += d; r2 += d * d;
+        if (i) {
+            var dx = ptsM[i].x - ptsM[i - 1].x;
+            var dy = ptsM[i].y - ptsM[i - 1].y;
+            plen += Math.sqrt(dx * dx + dy * dy);
+        }
+    }
+    var r = rSum / ptsM.length;
+    var sd = Math.sqrt(Math.max(0, r2 / ptsM.length - r * r));
+    var close = Math.sqrt(
+        (ptsM[0].x - ptsM[ptsM.length - 1].x) * (ptsM[0].x - ptsM[ptsM.length - 1].x)
+        + (ptsM[0].y - ptsM[ptsM.length - 1].y) * (ptsM[0].y - ptsM[ptsM.length - 1].y)
+    );
+    if (close > 18) return false;
+    if (r < 12 || r > 90) return false;
+    if (sd > r * 0.25) return false;
+    if (plen < 1.6 * Math.PI * r || plen > 2.8 * Math.PI * r) return false;
+    return true;
+}
+
+function classForRoad(cls, pts) {
+    cls = cls || 'residential';
+    if (cls === 'roundabout' || cls === 'trunk_roundabout') return cls;
+    if (SKIP_RING_CLASS[cls]) return cls;
+    if (looksLikeRoundabout(pts)) return cls === 'trunk' ? 'trunk_roundabout' : 'roundabout';
+    return cls;
+}
+
 function candidates(explicit) {
     return appPaths.roadsCandidates(explicit);
 }
@@ -146,15 +217,22 @@ function normalizeRoad(r, crs, opt) {
         pts.push({ lat: g.lat, lon: g.lon, y: elev });
     }
     if (pts.length < 2) return null;
-    var doBeautify = !opt || opt.beautify !== false;
-    if (doBeautify && pts.length >= 3) {
-        var mid = pts[Math.floor(pts.length / 2)];
-        pts = schematic.beautifyGcj(pts, mid.lat, mid.lon, schematic.defaultsForClass(r.class || 'residential'));
+    var cls = classForRoad(r.class || 'residential', pts);
+    if ((cls === 'roundabout' || cls === 'trunk_roundabout') && pts.length >= 4 && pts.length < 80
+            && schematic.smoothClosedGcj) {
+        var midR = pts[Math.floor(pts.length / 2)];
+        pts = schematic.smoothClosedGcj(pts, midR.lat, midR.lon, 3);
     }
+    var doBeautify = !opt || opt.beautify !== false;
+    if (doBeautify && pts.length >= 3 && cls !== 'roundabout' && cls !== 'trunk_roundabout') {
+        var mid = pts[Math.floor(pts.length / 2)];
+        pts = schematic.beautifyGcj(pts, mid.lat, mid.lon, schematic.defaultsForClass(cls));
+    }
+    var widthSrc = { class: cls, width: r.width };
     return {
         id: r.id || 'r',
-        class: r.class || 'residential',
-        width: widthOf(r),
+        class: cls,
+        width: widthOf(widthSrc),
         name: r.name || '',
         pts: pts,
     };
@@ -731,6 +809,7 @@ module.exports = {
     widthOf: widthOf,
     CLASS_WIDTH: CLASS_WIDTH,
     CLASS_FROM_CODE: CLASS_FROM_CODE,
+    looksLikeRoundabout: looksLikeRoundabout,
     AHEAD: AHEAD,
     BEHIND: BEHIND,
     SIDE: SIDE,

@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.4.9 — 2026-12-03
+
+- Default HUD mode is **路口简图** (`minimal`, `settingsRev` 3): a compact
+  left-side 2.5D junction card, not the 2.4.8 first-person mint sash
+  and not a dense city mesh. Existing 2.4.8 installs that still have
+  the stock (100, 90) placement are moved down to y=230 once. 「3D 路网」
+  and 「仅箭头」 are unchanged. Settings stay in Simplified Chinese.
+- Context roads are drawn as filled light-grey pavement plates with a
+  thin darker curb, not thin white line-art. A filled white chevron
+  sits on the approach pavement. The highlighted route is `#10F078`.
+- Nearby roads are filtered to the intersection and its arms. Coarse
+  hook ramps that are not on the driven path are dropped so the card
+  stays clean. Parallel motorways that only skim a rotary, and chords
+  through a roundabout island, are still dropped.
+- The junction camera is an oblique 2.5D view framed around the car,
+  the approach, and the driven exit — not a top-down map of the whole
+  intersection.
+- Demo mode follows a real packed Hangzhou junction — 秋涛路环岛
+  (`osm_4375910`, GCJ-02 30.27667, 120.19990), entry and exit both 秋涛路,
+  with China-correct counterclockwise circulation. The green path uses
+  the real approach, the eastern circulating kerb, and the north exit;
+  the turn badge follows that curvature (a curved arrow + metres).
+  Closed circular ways in the Zhejiang pack are still detected at load
+  time and promoted to `roundabout`. Demo mode never invents a lane
+  row; a lane-arrow row is drawn only when CarPlay or guidance provides
+  lane data.
+- Functional 2.4.8 behaviour is kept: pinned road-cache, 8-second route
+  hold, `inferOrPredict` when CarPlay has no polyline, Chinese
+  settings, and the no-pose status line.
+
+
 ## 2.4.8 — 2026-11-29
 
 - Default HUD mode is now **极简路线**: a single glowing mint ribbon of

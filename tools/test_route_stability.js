@@ -105,15 +105,17 @@ if (live && live.ok && live.motionPath && live.motionPath.length > 8) {
     var grey = sceneA.roadsLow || sceneA.roads;
     var greyVis = 0, ci;
     for (ci = 3; ci < (grey.colors || []).length; ci += 4) if (grey.colors[ci] > 0.01) greyVis++;
-    ok(greyVis === 0, 'minimal style has no visible grey streets (placeholder only, visibleVerts=' + greyVis + ')');
+    ok(greyVis > 0, 'minimal style keeps nearby junction context roads (visibleVerts=' + greyVis + ')');
     ok(mesh.isValidGeom(sceneB.core) && sceneB.core.indices.length >= 3, 'shifted pose still has a green ribbon');
 }
 
-console.log('minimal ribbon is a wider near-to-far taper on a lower camera');
-ok(mesh.ROUTE_MIN_PX_MINIMAL >= 3.8 && mesh.ROUTE_MIN_PX_MINIMAL > mesh.ROUTE_MIN_PX,
-    'minimal core minPx is wider than the 3D-net route (' + mesh.ROUTE_MIN_PX_MINIMAL + ' vs ' + mesh.ROUTE_MIN_PX + ')');
-ok(mesh.ROUTE_GLOW_MIN_PX_MINIMAL >= 5.5,
-    'minimal glow minPx is stronger (' + mesh.ROUTE_GLOW_MIN_PX_MINIMAL + ')');
+console.log('minimal mode is a compact elevated junction card, not a first-person sash');
+ok(mesh.ROUTE_MIN_PX_MINIMAL <= mesh.ROUTE_MIN_PX,
+    'minimal core minPx is modest vs the 3D-net route (' + mesh.ROUTE_MIN_PX_MINIMAL + ' vs ' + mesh.ROUTE_MIN_PX + ')');
+ok(mesh.MINIMAL_CAMERA.cy > mesh.DEFAULT_CAMERA.cy,
+    'minimal camera is higher than the 3D-net chase cam (cy ' + mesh.MINIMAL_CAMERA.cy + ' vs ' + mesh.DEFAULT_CAMERA.cy + ')');
+ok(mesh.MINIMAL_CAMERA.crx < mesh.DEFAULT_CAMERA.crx - 8,
+    'minimal camera pitches down more for a schematic plan (crx ' + mesh.MINIMAL_CAMERA.crx + ')');
 function mul4(a, b) {
     var o = new Array(16), c, r, k, acc;
     for (c = 0; c < 4; c++) for (r = 0; r < 4; r++) {
@@ -136,16 +138,13 @@ var carMin = projectHudY(mCam, 0, 0, 0);
 var carNet = projectHudY(nCam, 0, 0, 0);
 var near12 = projectHudY(mCam, 0, 0.22, -12);
 var near25 = projectHudY(mCam, 0, 0.22, -25);
-ok(carMin > carNet + 10, 'minimal camera drops the chevron down the frame (hudY ' + carMin.toFixed(0) + ' vs net ' + carNet.toFixed(0) + ')');
-ok(carMin >= 275 && carMin <= 308, 'chevron sits well onto the pavement band (hudY ' + carMin.toFixed(0) + ')');
-ok(near12 >= 250, '12 m ahead is still on the pavement (hudY ' + near12.toFixed(0) + ')');
-ok(near25 < 250, 'ribbon is crossing the horizon by ~25 m (hudY ' + near25.toFixed(0) + ')');
+ok(carMin < 250, 'elevated camera keeps the chevron in the diagram, not on the hood (hudY ' + carMin.toFixed(0) + ')');
 
 var straight = [];
 var si;
 for (si = 0; si <= 20; si++) straight.push({ x: 0, y: 0, z: -si * 8 });
-var slim = mesh.buildScene([], straight, { style: 'net', skipAlign: true, cam: nCam, vh: 220 });
-var fat = mesh.buildScene([], straight, { style: 'minimal', skipAlign: true, cam: mCam, vh: 220 });
+var netR = mesh.buildScene([], straight, { style: 'net', skipAlign: true, cam: nCam, vh: 220 });
+var minR = mesh.buildScene([], straight, { style: 'minimal', skipAlign: true, cam: mCam, vh: 220 });
 function widthAt(geom, zLo, zHi) {
     var p = geom.positions, minX = 1e9, maxX = -1e9, i, x, z;
     for (i = 0; i < p.length; i += 3) {
@@ -158,11 +157,30 @@ function widthAt(geom, zLo, zHi) {
     }
     return maxX - minX;
 }
-var nearFat = widthAt(fat.core, 6, 16);
-var nearSlim = widthAt(slim.core, 6, 16);
-var farFat = widthAt(fat.core, 130, 170);
-ok(nearFat > nearSlim * 1.25, 'minimal near ribbon is at least 25% wider than 3D-net (' + nearFat.toFixed(2) + ' vs ' + nearSlim.toFixed(2) + ' m)');
-ok(nearFat > farFat * 1.4, 'minimal ribbon tapers near-wide to far-thin (' + nearFat.toFixed(2) + ' → ' + farFat.toFixed(2) + ' m)');
+/* Measure the body of the ribbon, not the start cap at cutAhead. */
+var nearMin = widthAt(minR.core, 12, 24);
+var nearNet = widthAt(netR.core, 12, 24);
+ok(nearMin > 0.8 && nearMin < nearNet * 1.15,
+    'minimal near route is a modest line, not a wide sash (' + nearMin.toFixed(2) + ' vs net ' + nearNet.toFixed(2) + ' m)');
+
+/* Junction filter keeps nearby arms and drops a far residential grid. */
+var arms = [
+    { id: 'rbt', class: 'roundabout', pts: (function () {
+        var a = [], k;
+        for (k = 0; k <= 24; k++) {
+            var t = k / 24 * Math.PI * 2;
+            a.push({ x: 8 + 32 * Math.sin(t), y: 0, z: -40 + 32 * Math.cos(t) });
+        }
+        return a;
+    }()) },
+    { id: 'arm', class: 'secondary', pts: [{ x: 0, y: 0, z: 20 }, { x: 0, y: 0, z: -10 }] },
+    { id: 'far-grid', class: 'residential', pts: [{ x: 200, y: 0, z: -300 }, { x: 260, y: 0, z: -360 }] }
+];
+var route = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -90 }, { x: 20, y: 0, z: -120 }];
+var picked = mesh.selectJunctionRoads(arms, route, { ahead: 190, behind: 48, side: 115 });
+var ids = picked.map(function (r) { return r.id; }).join(',');
+ok(ids.indexOf('rbt') >= 0 && ids.indexOf('arm') >= 0, 'junction filter keeps the roundabout and its arm (' + ids + ')');
+ok(ids.indexOf('far-grid') < 0, 'junction filter drops a far residential grid');
 
 if (failed) {
     console.error('test_route_stability: ' + failed + ' failed');

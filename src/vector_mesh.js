@@ -50,8 +50,7 @@ var ROAD_FS =
     'varying vec3 v_clip;\n' +
     'void main() {\n' +
     '    float e = abs(v_edge);\n' +
-    '    float aa = 1.0 - smoothstep(0.48, 1.0, e);\n' +
-    '    aa *= aa * (3.0 - 2.0 * aa);\n' +
+    '    float aa = 1.0 - smoothstep(0.84, 1.0, e);\n' +
     '    vec2 uv = (v_clip.xy / max(v_clip.z, 1e-4)) * 0.5 + vec2(0.5, 0.5);\n' +
     '    vec2 c = uv - vec2(0.42, 0.38);\n' +
     '    c.x *= 1.08;\n' +
@@ -140,20 +139,20 @@ var DEFAULT_CAMERA = {
     crz: 0,
 };
 
-/* Closer, slightly less downward chase cam used only in `minimal`
-   mode. Pulls the near ribbon down onto the pavement in front of the
-   car so the path reads as a road coming from the bumper, not a line
-   starting at the horizon and pointing into the sky. 3D-net mode
-   keeps DEFAULT_CAMERA so the grey streets do not re-frame. */
+/* Elevated, slightly top-down-oblique camera used only in `minimal`
+   mode. A nearby junction should read as a compact schematic card
+   (a roundabout looks like a circle with arms; a turn shows the
+   crossing), not as a first-person beam pointing into the sky.
+   3D-net mode keeps DEFAULT_CAMERA. */
 var MINIMAL_CAMERA = {
     projection: 'perspective',
-    fov: 36,
+    fov: 38,
     near: 3.5,
-    far: 820,
-    cx: 6,
-    cy: 47,
-    cz: 66,
-    crx: -21,
+    far: 520,
+    cx: 0,
+    cy: 90,
+    cz: 60,
+    crx: -48,
     cry: 0,
     crz: 0,
 };
@@ -168,6 +167,15 @@ var MESH_H = 220;
 var GREY = { r: 115 / 255, g: 128 / 255, b: 142 / 255, a: 0.88 };
 var GREY_LINK = { r: 92 / 255, g: 104 / 255, b: 116 / 255, a: 0.78 };
 var GREY_TAIL = { r: 100 / 255, g: 112 / 255, b: 124 / 255, a: 0.55 };
+/* Light silver-white context roads for the junction-card (minimal)
+   style. Mid greys vanish on an additive optical HUD; these stay
+   readable without competing with the mint route. */
+var JUNCTION = { r: 232 / 255, g: 236 / 255, b: 242 / 255, a: 0.99 };
+var JUNCTION_LINK = { r: 214 / 255, g: 219 / 255, b: 226 / 255, a: 0.96 };
+/* Subtle darker curb around a filled light-grey plate so arms read as
+   pavement, not stacked tubes. Still light enough for an additive HUD. */
+var JUNCTION_FILL = { r: 198 / 255, g: 204 / 255, b: 212 / 255, a: 0.97 };
+var JUNCTION_CURB = { r: 168 / 255, g: 174 / 255, b: 182 / 255, a: 0.98 };
 var STROKE = { r: 0, g: 0, b: 0, a: 0.94 };
 var UNDERLAY = { r: 0, g: 0, b: 0, a: 0.94 };
 var GLOW = { r: 0x00 / 255, g: 0xE8 / 255, b: 0x6C / 255, a: 0.30 };
@@ -175,11 +183,11 @@ var CORE = { r: 0x10 / 255, g: 0xF0 / 255, b: 0x78 / 255, a: 1 };
 var ROAD_MIN_PX = 1.45;
 var ROUTE_MIN_PX = 2.6;
 var ROUTE_GLOW_MIN_PX = 3.4;
-/* Minimal-mode floors. The 2.6 / 3.4 px pair was sized against a
-   1.45 px grey net; once the net is gone the ribbon has to hold its
-   own weight, especially the far segment against a daytime sky. */
-var ROUTE_MIN_PX_MINIMAL = 4.0;
-var ROUTE_GLOW_MIN_PX_MINIMAL = 6.0;
+/* Minimal-mode floors for a modest schematic route: clearly the
+   focus, but not a 50 px first-person sash. */
+var ROUTE_MIN_PX_MINIMAL = 2.6;
+var ROUTE_GLOW_MIN_PX_MINIMAL = 3.8;
+var ROAD_MIN_PX_MINIMAL = 3.6;
 var MIN_ROAD_PART_M = 32;
 /* Metres ahead of the car origin where the green line may start: enlarged
    chevron tip (~3.2 m) plus a 4–6 px optical gap (~0.7–1.0 m). */
@@ -481,12 +489,28 @@ function appendRibbon(geom, pts, halfW, color, opt) {
     }
 }
 
-function visualWidth(road) {
+function visualWidth(road, minimal) {
     var cls = (road && road.class) || '';
-    if (cls === 'motorway' || cls === 'trunk') return 1.28;
-    if (cls === 'roundabout' || cls === 'primary') return 1.08;
-    if (/link|ramp/.test(cls)) return 0.90;
-    return 0.78;
+    var half;
+    if (cls === 'motorway' || cls === 'trunk') half = 1.28;
+    else if (cls === 'roundabout' || cls === 'primary') half = 1.08;
+    else if (/link|ramp/.test(cls)) half = 0.90;
+    else half = 0.78;
+    if (minimal) {
+        /* Full-width pavement plates that fill out to the curb, not
+           half-width stroke tubes. Slightly exaggerated so a real
+           rotary still reads as a solid card under an oblique camera. */
+        var authored = road && road.width;
+        if (authored != null && authored >= 2.4) half = authored * 0.78;
+        else half = half * 2.4;
+        if (/link|ramp/.test(cls)) {
+            if (half < 3.2) half = 3.2;
+            if (half > 4.4) half = 4.4;
+        } else if (cls === 'roundabout' || cls === 'trunk_roundabout') {
+            if (half < 5.2) half = 5.2;
+        } else if (half < 4.4) half = 4.4;
+    }
+    return half;
 }
 
 function classRank(cls) {
@@ -899,9 +923,10 @@ function partLength(pts) {
     return n;
 }
 
-function keepRoadPart(pts) {
+function keepRoadPart(pts, opt) {
     var len = partLength(pts);
-    if (len < MIN_ROAD_PART_M) return false;
+    var minLen = (opt && opt.minPartLen != null) ? opt.minPartLen : MIN_ROAD_PART_M;
+    if (len < minLen) return false;
     var i, sx = 0, sa = 0, n = pts.length;
     for (i = 0; i < n; i++) {
         sx += pts[i].x;
@@ -914,6 +939,28 @@ function keepRoadPart(pts) {
     if (mx > 70 && ma > 200) return false;
     if (mx > 110 && ma > 150) return false;
     if (len < 90 && ma > 180 && mx > 50) return false;
+    /* A short sliver clipped at the mesh edge reads as a stray slab. */
+    if (mx < -82 && len < 36) return false;
+    if (mx > 120 && len < 36) return false;
+    var minX = 1e9, minD = 1e9, j, dd;
+    for (j = 0; j < n; j++) {
+        if (pts[j].x < minX) minX = pts[j].x;
+        dd = Math.sqrt(pts[j].x * pts[j].x + pts[j].z * pts[j].z);
+        if (dd < minD) minD = dd;
+    }
+    if (minX < -105 && minD > 48) return false;
+    var maxA = -1e15, minA = 1e15, aheadJ;
+    for (j = 0; j < n; j++) {
+        aheadJ = -pts[j].z;
+        if (aheadJ > maxA) maxA = aheadJ;
+        if (aheadJ < minA) minA = aheadJ;
+    }
+    /* A short slab sitting only behind or beside the chevron reads as a leftover stub. */
+    if (maxA < -2 && len < 60) return false;
+    if (maxA < 8 && minA < -6 && len < 28) return false;
+    if (maxA < 32 && minA < -4 && len < 80) return false;
+    /* A short side road that starts next to the chevron. */
+    if (minD < 16 && maxA < 55 && minA < 8 && len < 140) return false;
     return true;
 }
 
@@ -939,9 +986,229 @@ function cutAheadOfCar(pts, minAhead) {
     return out;
 }
 
+function junctionColor(road) {
+    var cls = (road && road.class) || '';
+    if (/link|ramp|service|residential/.test(cls)) return JUNCTION_LINK;
+    return JUNCTION;
+}
+
+
+/** Extend approach arms a few metres onto a nearby circulating
+ *  carriageway so the join does not leave a white notch. Copies
+ *  roads so the pack in the store is left alone. */
+
+function headingPts(a, b) {
+    var dx = b.x - a.x, dz = b.z - a.z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    return { x: dx / len, z: dz / len, len: len };
+}
+
+function closestEnd(pts, ringPts) {
+    var d0 = 1e15, d1 = 1e15, j;
+    for (j = 0; j < ringPts.length; j++) {
+        var a = Math.sqrt((pts[0].x - ringPts[j].x) * (pts[0].x - ringPts[j].x) + (pts[0].z - ringPts[j].z) * (pts[0].z - ringPts[j].z));
+        var b = Math.sqrt((pts[pts.length - 1].x - ringPts[j].x) * (pts[pts.length - 1].x - ringPts[j].x) + (pts[pts.length - 1].z - ringPts[j].z) * (pts[pts.length - 1].z - ringPts[j].z));
+        if (a < d0) d0 = a;
+        if (b < d1) d1 = b;
+    }
+    return d0 <= d1 ? 0 : pts.length - 1;
+}
+
+/** Merge colinear same-name arms and grow short 2-point stubs so they
+ *  read as roads, not leftover segments. Tiny unnamed scraps are dropped. */
+function tidyJunctionArms(roads) {
+    if (!roads || !roads.length) return roads || [];
+    var rings = [];
+    var arms = [];
+    var i, j, r;
+    for (i = 0; i < roads.length; i++) {
+        r = roads[i];
+        if (r.class === 'roundabout' || r.class === 'trunk_roundabout') rings.push(r);
+        else arms.push(r);
+    }
+    if (!rings.length) return roads;
+    var ringPts = [];
+    for (i = 0; i < rings.length; i++) {
+        if (rings[i].pts) ringPts = ringPts.concat(rings[i].pts);
+    }
+    if (!ringPts.length) return roads;
+
+    /* Merge two arms that share an end and almost the same heading. */
+    var used = [];
+    for (i = 0; i < arms.length; i++) used[i] = 0;
+    var merged = [];
+    for (i = 0; i < arms.length; i++) {
+        if (used[i] || !arms[i].pts || arms[i].pts.length < 2) continue;
+        var pts = arms[i].pts.slice();
+        var name = arms[i].name || '';
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (j = 0; j < arms.length; j++) {
+                if (used[j] || j === i || !arms[j].pts || arms[j].pts.length < 2) continue;
+                if (name && arms[j].name && name !== arms[j].name) continue;
+                var o = arms[j].pts;
+                var a0 = pts[0], a1 = pts[pts.length - 1];
+                var b0 = o[0], b1 = o[o.length - 1];
+                function close(p, q) {
+                    return Math.sqrt((p.x - q.x) * (p.x - q.x) + (p.z - q.z) * (p.z - q.z)) < 10;
+                }
+                var next = null;
+                if (close(a1, b0)) next = o.slice(1);
+                else if (close(a1, b1)) next = o.slice(0, o.length - 1).reverse();
+                else if (close(a0, b1)) { pts = o.slice(0, o.length - 1).concat(pts); used[j] = 1; changed = true; continue; }
+                else if (close(a0, b0)) { pts = o.slice(1).reverse().concat(pts); used[j] = 1; changed = true; continue; }
+                if (next && next.length) {
+                    pts = pts.concat(next);
+                    used[j] = 1;
+                    changed = true;
+                }
+            }
+        }
+        used[i] = 1;
+        var copy = {};
+        for (j in arms[i]) {
+            if (Object.prototype.hasOwnProperty.call(arms[i], j)) copy[j] = arms[i][j];
+        }
+        copy.pts = pts;
+        merged.push(copy);
+    }
+
+    var out = rings.slice();
+    for (i = 0; i < merged.length; i++) {
+        r = merged[i];
+        var pts2 = r.pts;
+        if (!pts2 || pts2.length < 2) continue;
+        var att = closestEnd(pts2, ringPts);
+        var farI = att === 0 ? pts2.length - 1 : 0;
+        var attP = pts2[att], farP = pts2[farI];
+        var h = headingPts(attP, farP);
+        var named = !!(r.name && r.name.length);
+        var major = /primary|trunk|secondary/.test(r.class || '');
+        if (h.len < 28 && !named && !major) continue;
+        /* Hook ramps must not be grown into long rabbit ears. Trim
+           remaining slip arms to a short, clean stub off the ring. */
+        if (/link|ramp/.test(r.class || '')) {
+            if (h.len < 36 && !named) continue;
+            var maxStub = 48;
+            if (h.len > maxStub + 1) {
+                var keep = [];
+                var acc = 0, ii, dirS;
+                if (att === 0) {
+                    keep.push(pts2[0]);
+                    for (ii = 1; ii < pts2.length; ii++) {
+                        dirS = headingPts(pts2[ii - 1], pts2[ii]);
+                        if (acc + dirS.len > maxStub) {
+                            var tt = (maxStub - acc) / dirS.len;
+                            keep.push({
+                                x: pts2[ii - 1].x + (pts2[ii].x - pts2[ii - 1].x) * tt,
+                                y: pts2[ii - 1].y || 0,
+                                z: pts2[ii - 1].z + (pts2[ii].z - pts2[ii - 1].z) * tt
+                            });
+                            break;
+                        }
+                        keep.push(pts2[ii]);
+                        acc += dirS.len;
+                    }
+                } else {
+                    keep.push(pts2[pts2.length - 1]);
+                    for (ii = pts2.length - 2; ii >= 0; ii--) {
+                        dirS = headingPts(pts2[ii + 1], pts2[ii]);
+                        if (acc + dirS.len > maxStub) {
+                            var tt2 = (maxStub - acc) / dirS.len;
+                            keep.push({
+                                x: pts2[ii + 1].x + (pts2[ii].x - pts2[ii + 1].x) * tt2,
+                                y: pts2[ii + 1].y || 0,
+                                z: pts2[ii + 1].z + (pts2[ii].z - pts2[ii + 1].z) * tt2
+                            });
+                            break;
+                        }
+                        keep.push(pts2[ii]);
+                        acc += dirS.len;
+                    }
+                    keep.reverse();
+                }
+                if (keep.length >= 2) {
+                    var copyS = {};
+                    for (j in r) {
+                        if (Object.prototype.hasOwnProperty.call(r, j)) copyS[j] = r[j];
+                    }
+                    copyS.pts = keep;
+                    r = copyS;
+                }
+            }
+            out.push(r);
+            continue;
+        }
+        if (h.len < 90) {
+            var grow = 100 - h.len;
+            var np = { x: farP.x + h.x * grow, y: farP.y || 0, z: farP.z + h.z * grow };
+            pts2 = pts2.slice();
+            if (farI === 0) pts2[0] = np;
+            else pts2[pts2.length - 1] = np;
+            var copy2 = {};
+            for (j in r) {
+                if (Object.prototype.hasOwnProperty.call(r, j)) copy2[j] = r[j];
+            }
+            copy2.pts = pts2;
+            r = copy2;
+        }
+        out.push(r);
+    }
+    return out;
+}
+
+function joinArmsToRings(roads) {
+    if (!roads || !roads.length) return roads || [];
+    var rings = [];
+    var i, j, k;
+    for (i = 0; i < roads.length; i++) {
+        if (roads[i].class === 'roundabout' || roads[i].class === 'trunk_roundabout') rings.push(roads[i]);
+    }
+    if (!rings.length) return roads;
+    var out = [];
+    for (i = 0; i < roads.length; i++) {
+        var r = roads[i];
+        if (r.class === 'roundabout' || r.class === 'trunk_roundabout' || !r.pts || r.pts.length < 2) {
+            out.push(r);
+            continue;
+        }
+        var pts = r.pts.slice();
+        var changed = false;
+        function tuck(end) {
+            var p = end === 0 ? pts[0] : pts[pts.length - 1];
+            var best = 1e15, bp = null, g;
+            for (g = 0; g < rings.length; g++) {
+                var rp = rings[g].pts;
+                for (k = 0; k < rp.length; k++) {
+                    var dx = p.x - rp[k].x, dz = p.z - rp[k].z;
+                    var d = Math.sqrt(dx * dx + dz * dz);
+                    if (d < best) { best = d; bp = rp[k]; }
+                }
+            }
+            if (!bp || best > 22 || best < 0.35) return;
+            var np = { x: bp.x, y: p.y || 0, z: bp.z };
+            if (end === 0) pts.unshift(np);
+            else pts.push(np);
+            changed = true;
+        }
+        tuck(0);
+        tuck(pts.length - 1);
+        if (!changed) { out.push(r); continue; }
+        var copy = {};
+        for (j in r) {
+            if (Object.prototype.hasOwnProperty.call(r, j)) copy[j] = r[j];
+        }
+        copy.pts = pts;
+        out.push(copy);
+    }
+    return out;
+}
+
 function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
-    var half = visualWidth(road) * 0.5;
-    var color = roadColor(road);
+    var minimal = windowOpt && windowOpt.style === 'minimal';
+    var half = visualWidth(road, minimal) * (minimal ? 1.0 : 0.5);
+    var color = minimal ? junctionColor(road) : roadColor(road);
     var lowOpt = {
         ahead: windowOpt.ahead,
         aheadFade: windowOpt.aheadFade,
@@ -950,24 +1217,80 @@ function appendRoadParts(lowG, strokeG, highG, road, windowOpt) {
         sideFade: windowOpt.sideFade,
         cam: windowOpt.cam,
         vh: windowOpt.vh,
-        minPx: ROAD_MIN_PX,
+        minPx: minimal ? ROAD_MIN_PX_MINIMAL : ROAD_MIN_PX,
+        yBias: minimal ? 0.02 : 0,
     };
-    var pts = schematic.beautifyCar(road.pts || [], schematic.defaultsForClass(road.class));
+    var fillOpt = null;
+    if (minimal) {
+        fillOpt = {
+            ahead: windowOpt.ahead,
+            aheadFade: windowOpt.aheadFade,
+            behind: windowOpt.behind,
+            side: windowOpt.side,
+            sideFade: windowOpt.sideFade,
+            cam: windowOpt.cam,
+            vh: windowOpt.vh,
+            minPx: ROAD_MIN_PX_MINIMAL,
+            yBias: -0.03,
+        };
+    }
+    var beauty = schematic.defaultsForClass(road.class);
+    var isRbt = (road.class === 'roundabout' || road.class === 'trunk_roundabout');
+    var pts;
+    if (isRbt && schematic.smoothClosedCar) {
+        pts = schematic.smoothClosedCar(road.pts || [], minimal ? 2.0 : 3.0);
+    } else {
+        pts = schematic.beautifyCar(road.pts || [], beauty);
+    }
+    if (isRbt) {
+        /* The whole oval must stay opaque; a 70–110 m ahead fade
+           was erasing the far carriageway and breaking the loop. */
+        lowOpt.aheadFade = 18;
+        lowOpt.fadeFloor = 0.94;
+        if (fillOpt) {
+            fillOpt.aheadFade = 18;
+            fillOpt.fadeFloor = 0.94;
+        }
+    }
     var clipped = clipWindow(pts, windowOpt);
     var i, j;
+    var maskR = (minimal && isRbt) ? 1.8 : MASK_RADIUS;
+    var partOpt = windowOpt;
+    if (minimal && isRbt) {
+        partOpt = {
+            ahead: windowOpt.ahead,
+            aheadFade: windowOpt.aheadFade,
+            behind: windowOpt.behind,
+            side: windowOpt.side,
+            sideFade: windowOpt.sideFade,
+            cam: windowOpt.cam,
+            vh: windowOpt.vh,
+            minPartLen: 3,
+        };
+    }
     for (i = 0; i < clipped.length; i++) {
-        var chunks = windowOpt.routePts
-            ? maskUnderRoute(clipped[i], windowOpt.routePts, MASK_RADIUS)
+        var chunks = (windowOpt.routePts && !isRbt && !minimal)
+            ? maskUnderRoute(clipped[i], windowOpt.routePts, maskR)
             : [clipped[i]];
         for (j = 0; j < chunks.length; j++) {
             if (chunks[j].length < 2) continue;
-            if (!keepRoadPart(chunks[j])) continue;
+            if (!keepRoadPart(chunks[j], partOpt)) continue;
             var split = splitHighLow(chunks[j], HIGH_Y);
             var k;
             for (k = 0; k < split.low.length; k++) {
-                appendRibbon(lowG, split.low[k], half, color, lowOpt || windowOpt);
+                if (fillOpt) {
+                    appendRibbon(lowG, split.low[k], half * 1.10, JUNCTION_CURB, fillOpt);
+                    appendRibbon(lowG, split.low[k], half, color, lowOpt || windowOpt);
+                } else {
+                    appendRibbon(lowG, split.low[k], half, color, lowOpt || windowOpt);
+                }
             }
             for (k = 0; k < split.high.length; k++) {
+                if (minimal) {
+                    if (fillOpt) appendRibbon(lowG, split.high[k], half * 1.10, JUNCTION_CURB, fillOpt);
+                    appendRibbon(lowG, split.high[k], half, color, lowOpt);
+                    continue;
+                }
                 var strokeOpt = {
                     ahead: windowOpt.ahead,
                     aheadFade: windowOpt.aheadFade,
@@ -1037,16 +1360,368 @@ function softenFarJog(pts, startAhead) {
     return out;
 }
 
+
+function minDistToRoute(pts, route) {
+    var best = 1e15, i, hit;
+    if (!pts || !route || route.length < 2) return best;
+    for (i = 0; i < pts.length; i++) {
+        hit = projectOnPolyline(pts[i].x, pts[i].z, route);
+        if (hit && hit.d < best) best = hit.d;
+    }
+    return best;
+}
+
+function distPointToRoute(p, route) {
+    if (!p || !route || route.length < 2) return 1e15;
+    var hit = projectOnPolyline(p.x, p.z, route);
+    return hit ? hit.d : 1e15;
+}
+
+function endpointTouches(pts, ring, maxD) {
+    if (!pts || pts.length < 1 || !ring) return false;
+    return distPointToRoute(pts[0], ring) <= maxD
+        || distPointToRoute(pts[pts.length - 1], ring) <= maxD;
+}
+
+/**
+ * Keep only the intersection and its immediate arms: roads that pass
+ * near the route or the car, inside a tight schematic window. Drops
+ * the dense city mesh that used to fill the HUD.
+ */
+
+
+function ringCenter(pts) {
+    if (!pts || !pts.length) return null;
+    var i, cx = 0, cz = 0, rSum = 0;
+    for (i = 0; i < pts.length; i++) { cx += pts[i].x; cz += pts[i].z; }
+    cx /= pts.length; cz /= pts.length;
+    for (i = 0; i < pts.length; i++) {
+        rSum += Math.sqrt((pts[i].x - cx) * (pts[i].x - cx) + (pts[i].z - cz) * (pts[i].z - cz));
+    }
+    return { cx: cx, cz: cz, r: rSum / pts.length };
+}
+
+function crossesIsland(pts, st) {
+    if (!pts || pts.length < 2 || !st) return false;
+    var i, d, x, z;
+    for (i = 0; i < pts.length; i++) {
+        d = Math.sqrt((pts[i].x - st.cx) * (pts[i].x - st.cx) + (pts[i].z - st.cz) * (pts[i].z - st.cz));
+        if (d < st.r * 0.72) return true;
+    }
+    /* Sample midpoints of long 2-point chords. */
+    for (i = 1; i < pts.length; i++) {
+        x = (pts[i - 1].x + pts[i].x) * 0.5;
+        z = (pts[i - 1].z + pts[i].z) * 0.5;
+        d = Math.sqrt((x - st.cx) * (x - st.cx) + (z - st.cz) * (z - st.cz));
+        if (d < st.r * 0.72) return true;
+    }
+    return false;
+}
+
+function endpointsBothNear(pts, ringPts, tol) {
+    if (!pts || pts.length < 2 || !ringPts || !ringPts.length) return false;
+    var d0 = 1e15, d1 = 1e15, j;
+    var p0 = pts[0], p1 = pts[pts.length - 1];
+    for (j = 0; j < ringPts.length; j++) {
+        var a = Math.sqrt((p0.x - ringPts[j].x) * (p0.x - ringPts[j].x) + (p0.z - ringPts[j].z) * (p0.z - ringPts[j].z));
+        var b = Math.sqrt((p1.x - ringPts[j].x) * (p1.x - ringPts[j].x) + (p1.z - ringPts[j].z) * (p1.z - ringPts[j].z));
+        if (a < d0) d0 = a;
+        if (b < d1) d1 = b;
+    }
+    return d0 <= tol && d1 <= tol;
+}
+
+function armTouchAhead(pts, ringPts) {
+    if (!pts || pts.length < 1 || !ringPts) return null;
+    var ends = [pts[0], pts[pts.length - 1]];
+    var best = 1e15, ahead = null, e, j, d;
+    for (e = 0; e < ends.length; e++) {
+        for (j = 0; j < ringPts.length; j++) {
+            d = Math.sqrt((ends[e].x - ringPts[j].x) * (ends[e].x - ringPts[j].x)
+                + (ends[e].z - ringPts[j].z) * (ends[e].z - ringPts[j].z));
+            if (d < best) {
+                best = d;
+                ahead = -ends[e].z;
+            }
+        }
+    }
+    if (best > 22) return null;
+    return ahead;
+}
+
+function polylineHooky(pts) {
+    if (!pts || pts.length < 3) return false;
+    var len = polylineLength(pts);
+    var chord = hypot2(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].z - pts[0].z);
+    if (len < 20) return false;
+    if (chord < 1) return true;
+    return len > chord * 1.55;
+}
+
+function nearlyOverlaps(a, b, maxD) {
+    if (!a || !b || a.length < 2 || b.length < 2) return false;
+    var hits = 0, n = 0, i, d;
+    var step = Math.max(1, Math.floor(a.length / 6));
+    for (i = 0; i < a.length; i += step) {
+        d = distPointToRoute(a[i], b);
+        n++;
+        if (d <= maxD) hits++;
+    }
+    return n > 0 && hits >= n * 0.6;
+}
+
+function routeFollowFrac(pts, route, maxD) {
+    if (!pts || pts.length < 2 || !route || route.length < 2) return 0;
+    var hits = 0, n = 0, i, d;
+    var step = Math.max(1, Math.floor(pts.length / 8));
+    for (i = 0; i < pts.length; i += step) {
+        d = distPointToRoute(pts[i], route);
+        n++;
+        if (d <= maxD) hits++;
+    }
+    return n ? hits / n : 0;
+}
+
+function selectJunctionRoads(roads, route, opt) {
+    opt = opt || {};
+    var ahead = opt.ahead != null ? opt.ahead : 190;
+    var back = opt.behind != null ? opt.behind : 48;
+    var side = opt.side != null ? opt.side : 115;
+    var nearRoute = opt.nearRoute != null ? opt.nearRoute : 34;
+    var nearCar = opt.nearCar != null ? opt.nearCar : 58;
+    var maxN = opt.maxRoads != null ? opt.maxRoads : 10;
+    var kept = [];
+    var scored = [];
+    var i, j, pts, dRoute, dCar, inWin, cls, x, a, dc;
+    roads = roads || [];
+    for (i = 0; i < roads.length; i++) {
+        pts = roads[i].pts || [];
+        if (pts.length < 2) continue;
+        cls = roads[i].class || '';
+        inWin = false;
+        dCar = 1e15;
+        for (j = 0; j < pts.length; j++) {
+            x = pts[j].x;
+            a = -pts[j].z;
+            dc = Math.sqrt(x * x + pts[j].z * pts[j].z);
+            if (dc < dCar) dCar = dc;
+            if (x >= -side && x <= side && a >= -back && a <= ahead) inWin = true;
+        }
+        dRoute = minDistToRoute(pts, route);
+        if (!inWin) continue;
+        scored.push({
+            road: roads[i],
+            pts: pts,
+            cls: cls,
+            dRoute: dRoute,
+            dCar: dCar,
+            near: (cls === 'roundabout' || dRoute <= nearRoute || dCar <= nearCar),
+            score: classRank(cls) * 20 - Math.min(dRoute, dCar) * 0.15,
+        });
+    }
+    var rbtPts = null;
+    for (i = 0; i < scored.length; i++) {
+        /* Only treat the circus as the subject when it is actually
+           next to the car or the route. A distant roundabout must
+           not strip motorway arms from a nearby interchange. */
+        if (scored[i].cls === 'roundabout'
+                && (scored[i].dCar <= 90 || scored[i].dRoute <= 24)) {
+            rbtPts = scored[i].pts;
+            break;
+        }
+    }
+    if (rbtPts) {
+        var close = [];
+        for (i = 0; i < scored.length; i++) {
+            var cls2 = scored[i].cls;
+            if (cls2 === 'roundabout') {
+                scored[i].score += 80;
+                close.push(scored[i]);
+                continue;
+            }
+            /* Parallel motorway decks that only skim the ring would
+               read as extra lanes through the card. Keep true arms:
+               roads whose end actually meets the circle. */
+            if (cls2 === 'motorway' || cls2 === 'trunk') continue;
+            var stR = ringCenter(rbtPts);
+            /* A chord that cuts through the island would fill the hole
+               and make a real rotary look like a plus-junction. */
+            if (endpointsBothNear(scored[i].pts, rbtPts, 22)) continue;
+            if (crossesIsland(scored[i].pts, stR)) continue;
+            if (endpointTouches(scored[i].pts, rbtPts, 18)) {
+                scored[i].score += 80;
+                close.push(scored[i]);
+            }
+        }
+        /* Drop coarse north hook ramps that are not on the driven path,
+           and unnamed parallels that double the approach into tubes. */
+        var stKeep = ringCenter(rbtPts);
+        var midA = stKeep ? -stKeep.cz : 0;
+        var keptClose = [];
+        var southLinks = 0;
+        for (i = 0; i < close.length; i++) {
+            var item = close[i];
+            var clsK = item.cls || '';
+            if (clsK === 'roundabout' || clsK === 'trunk_roundabout') {
+                keptClose.push(item);
+                continue;
+            }
+            var follow = routeFollowFrac(item.pts, route, 7);
+            var namedMaj = !!(item.road.name && item.road.name.length)
+                && /primary|trunk|secondary/.test(clsK);
+            var minor = clsK === 'unclassified' || clsK === 'residential' || clsK === 'service';
+            if (minor && !(item.road.name && item.road.name.length)) {
+                var dup = false, u;
+                for (u = 0; u < close.length; u++) {
+                    if (u === i) continue;
+                    if (!/primary|trunk|secondary/.test(close[u].cls || '')) continue;
+                    if (nearlyOverlaps(item.pts, close[u].pts, 14)) { dup = true; break; }
+                }
+                if (dup) continue;
+                /* Long unnamed through-roads that only graze the ring
+                   clutter the card (a second stem, a far hook). */
+                if (polylineLength(item.pts) > 140) continue;
+            }
+            if (/link|ramp/.test(clsK) && follow < 0.40) {
+                var tA = armTouchAhead(item.pts, rbtPts);
+                var farHook = (tA != null && stKeep && tA > midA + stKeep.r * 0.05)
+                    || (item.dCar > 90 && polylineHooky(item.pts));
+                if (farHook) continue;
+                if (southLinks >= 2) continue;
+                southLinks += 1;
+            }
+            if (namedMaj) item.score += 20;
+            keptClose.push(item);
+        }
+        scored = keptClose.length ? keptClose : close;
+    } else {
+        var mway = 0;
+        var links = 0;
+        var trimmed = [];
+        scored.sort(function (a, b) { return b.score - a.score; });
+        for (i = 0; i < scored.length; i++) {
+            if (!scored[i].near) continue;
+            var far = scored[i].dRoute > 22 && scored[i].dCar > 40;
+            if (far) continue;
+            if (scored[i].cls === 'motorway' || scored[i].cls === 'trunk') {
+                if (scored[i].dRoute > 10) continue;
+                mway += 1;
+                if (mway > 1) continue;
+            }
+            if (/link|ramp/.test(scored[i].cls)) {
+                links += 1;
+                if (links > 2) continue;
+            }
+            trimmed.push(scored[i]);
+        }
+        scored = trimmed;
+    }
+    scored.sort(function (a, b) { return b.score - a.score; });
+    var cap = rbtPts && maxN > 7 ? 7 : maxN;
+    var n = scored.length < cap ? scored.length : cap;
+    for (i = 0; i < n; i++) kept.push(scored[i].road);
+    return kept;
+}
+
+function smoothRoundaboutEntry(pts, ringPts) {
+    if (!pts || pts.length < 6 || !ringPts || ringPts.length < 8) return pts || [];
+    var st = ringCenter(ringPts);
+    if (!st || !(st.r > 8)) return pts;
+    var southA = 1e15, i, a;
+    for (i = 0; i < ringPts.length; i++) {
+        a = -ringPts[i].z;
+        if (a < southA) southA = a;
+    }
+    var i0 = -1, i1 = -1;
+    for (i = 0; i < pts.length; i++) {
+        a = -pts[i].z;
+        if (a <= southA - 28) i0 = i;
+        if (i1 < 0 && a >= southA + 48 && pts[i].x >= st.cx) i1 = i;
+    }
+    if (i0 < 1 || i1 < 0 || i1 <= i0 + 2) return pts;
+    var p0 = pts[i0], p1 = pts[i1];
+    /* Cubic from the south approach onto the eastern kerb, so the
+       entry is one smooth hook instead of a dog-leg across the south
+       carriageway. */
+    var c0 = { x: p0.x, y: p0.y || 0, z: p0.z - 40 };
+    var c1 = { x: p1.x, y: p1.y || 0, z: p1.z + 34 };
+    var steps = 20, out = [], t, u, x, z, y;
+    for (i = 0; i <= i0; i++) out.push(pts[i]);
+    for (i = 1; i < steps; i++) {
+        t = i / steps;
+        u = 1 - t;
+        x = u*u*u*p0.x + 3*u*u*t*c0.x + 3*u*t*t*c1.x + t*t*t*p1.x;
+        z = u*u*u*p0.z + 3*u*u*t*c0.z + 3*u*t*t*c1.z + t*t*t*p1.z;
+        y = u*p0.y + t*(p1.y || 0);
+        out.push({ x: x, y: y || 0, z: z });
+    }
+    for (i = i1; i < pts.length; i++) out.push(pts[i]);
+    return out;
+}
+
+function hugCirculatingKerb(pts, ringPts, offsetM) {
+    if (!pts || pts.length < 2 || !ringPts || ringPts.length < 8) return pts || [];
+    var st = ringCenter(ringPts);
+    if (!st || !(st.r > 8)) return pts;
+    var off = offsetM != null ? offsetM : 2.8;
+    if (off > st.r * 0.18) off = st.r * 0.18;
+    var southA = 1e15, ia;
+    for (ia = 0; ia < ringPts.length; ia++) {
+        if (-ringPts[ia].z < southA) southA = -ringPts[ia].z;
+    }
+    var i, p, dx, dz, d, t, u, a, along, out = [];
+    for (i = 0; i < pts.length; i++) {
+        p = pts[i];
+        dx = p.x - st.cx;
+        dz = p.z - st.cz;
+        d = Math.sqrt(dx * dx + dz * dz);
+        a = -p.z;
+        /* Only hug the eastern circulating arc, and only after the
+           south entry — a radial pull at the entry shortcuts across
+           the south pavement and reads as a kink. */
+        along = a - (southA + 16);
+        if (along < 0) along = 0;
+        if (along > 28) along = 28;
+        var gate = (along / 28) * (along / 28) * (3 - 2 * (along / 28));
+        var eastish = p.x >= st.cx - st.r * 0.08;
+        if (eastish && gate > 0.02 && d > st.r - 10 && d < st.r + 12 && d > 1) {
+            u = Math.abs(d - st.r);
+            t = 1 - u / 12;
+            if (t < 0) t = 0;
+            t = t * t * (3 - 2 * t) * gate;
+            out.push({
+                x: p.x - (dx / d) * off * t,
+                y: p.y || 0,
+                z: p.z - (dz / d) * off * t
+            });
+        } else {
+            out.push(p);
+        }
+    }
+    return out;
+}
+
 function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
     if (!routePts || routePts.length < 2) return;
     var minimal = opt.style === 'minimal';
     var beautify = minimal
-        ? { simplify: 3, radius: 40, spacing: 4, minAngle: 5 }
+        ? { simplify: 0.16, radius: 42, spacing: 1.2, minAngle: 1.5 }
         : { simplify: 3, radius: 26, spacing: 4, minAngle: 6 };
     var pts = schematic.beautifyCar(routePts, beautify);
-    if (minimal) pts = softenFarJog(pts, 150);
+    if (minimal && opt.ringPts) {
+        pts = hugCirculatingKerb(pts, opt.ringPts, 2.6);
+        pts = smoothRoundaboutEntry(pts, opt.ringPts);
+        pts = schematic.beautifyCar(pts, { simplify: 0.10, radius: 64, spacing: 1.1, minAngle: 1 });
+    }
     pts = trimRoute(pts, opt);
-    pts = cutAheadOfCar(pts, ROUTE_START_AHEAD);
+    var cutM = ROUTE_START_AHEAD;
+    if (minimal) {
+        var cs = chevronScale(opt.cam, opt.vh);
+        cutM = 2.55 * cs + 2.8;
+        if (cutM < 6.2) cutM = 6.2;
+        if (cutM > 12) cutM = 12;
+    }
+    pts = cutAheadOfCar(pts, cutM);
     if (pts.length < 2) return;
     var parts = splitByAhead(pts, -0.9);
     var i;
@@ -1059,38 +1734,36 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
         yBias: 0.04,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: minimal ? 2.15 : 1.5,
-        nearDist: minimal ? 100 : 70,
-        padPx: minimal ? 3.4 : 2.6,
+        nearScale: minimal ? 1.15 : 1.5,
+        nearDist: minimal ? 80 : 70,
+        padPx: minimal ? 1.6 : 2.6,
         minPx: minimal ? ROUTE_GLOW_MIN_PX_MINIMAL : ROUTE_GLOW_MIN_PX,
     };
     var glowOpt = {
         ahead: opt.ahead,
-        aheadFade: minimal ? (opt.aheadFade || 220) : (opt.aheadFade || 220) + 40,
+        aheadFade: (opt.aheadFade || 220) + (minimal ? 10 : 40),
         behind: 2,
         side: opt.side,
         sideFade: opt.sideFade,
         yBias: 0.12,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: minimal ? 1.9 : 1.35,
-        nearDist: minimal ? 100 : 70,
+        nearScale: minimal ? 1.18 : 1.35,
+        nearDist: minimal ? 80 : 70,
         minPx: minimal ? ROUTE_GLOW_MIN_PX_MINIMAL : ROUTE_GLOW_MIN_PX,
-        fadeFloor: minimal ? 0.28 : undefined,
     };
     var coreOpt = {
         ahead: opt.ahead,
-        aheadFade: minimal ? Math.max(160, (opt.aheadFade || 220) - 60) : opt.aheadFade,
+        aheadFade: opt.aheadFade,
         behind: 1,
         side: opt.side,
         sideFade: opt.sideFade,
         yBias: 0.22,
         cam: opt.cam,
         vh: opt.vh,
-        nearScale: minimal ? 2.15 : 1.5,
-        nearDist: minimal ? 100 : 70,
+        nearScale: minimal ? 1.15 : 1.5,
+        nearDist: minimal ? 80 : 70,
         minPx: minimal ? ROUTE_MIN_PX_MINIMAL : ROUTE_MIN_PX,
-        fadeFloor: minimal ? 0.42 : undefined,
     };
     var tailOpt = {
         ahead: 10,
@@ -1108,10 +1781,16 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
     var glowHalf = 1.85;
     var underHalf = 1.10;
     if (minimal) {
-        glowCol = { r: GLOW.r, g: GLOW.g, b: GLOW.b, a: 0.44 };
-        coreHalf = 1.65;
-        glowHalf = 2.75;
-        underHalf = 1.45;
+        glowCol = { r: GLOW.r, g: GLOW.g, b: GLOW.b, a: 0.42 };
+        coreHalf = 1.52;
+        glowHalf = 2.35;
+        underHalf = 0.85;
+        if (coreOpt) coreOpt.fadeFloor = 0.92;
+        if (glowOpt) glowOpt.fadeFloor = 0.85;
+        if (opt.cam && opt.cam.cy > 140) {
+            coreOpt.minPx = 3.6;
+            glowOpt.minPx = 5.0;
+        }
     }
     for (i = 0; i < parts.ahead.length; i++) {
         appendRibbon(underG, parts.ahead[i], underHalf, UNDERLAY, underOpt);
@@ -1123,7 +1802,21 @@ function appendRouteLayers(underG, glowG, coreG, routePts, opt) {
     }
 }
 
-function carGeom() {
+
+/** Keep the filled chevron about 20 px tall even when the camera
+ *  pulls back to frame a large real rotary. */
+function chevronScale(cam, vh) {
+    var depth = -eyeDepth(cam || MINIMAL_CAMERA, 0, 0, 0);
+    if (depth < 8) depth = 8;
+    var fov = ((cam && cam.fov) || MINIMAL_CAMERA.fov) * Math.PI / 180;
+    var mPerPx = Math.tan(fov * 0.5) * depth / (vh || MESH_H);
+    var metres = 13 * mPerPx;
+    if (metres < 2.0) metres = 2.0;
+    if (metres > 12) metres = 12;
+    return metres;
+}
+
+function carGeom(scale, simple) {
     var g = emptyGeom();
     function poly(pts, y, r, gc, b, a) {
         if (pts.length < 3) return;
@@ -1138,10 +1831,22 @@ function carGeom() {
             g.indices.push(i0, i0 + i, i0 + i + 1);
         }
     }
-    /* Concave-base nav chevron, enlarged ~30%. No dark outline: on an
-       additive optical HUD black is transparent, so separation from the
-       green line comes from a 4–6 px optical gap (see ROUTE_START_AHEAD). */
-    var S = 1.30;
+    /* Concave-base nav chevron. No dark outline: on an additive optical
+       HUD black is transparent, so separation from the green line comes
+       from a 4–6 px optical gap (see ROUTE_START_AHEAD). Sized for a
+       compact junction card rather than a first-person sash. The
+       elevated camera needs a larger world size so the mark still
+       reads at about 20 px. */
+    var S = scale != null ? scale : 1.16;
+    if (simple) {
+        /* Filled isosceles triangle, no outline, as in the windshield photo. */
+        poly([
+            [0, -2.55 * S],
+            [-1.55 * S, 1.15 * S],
+            [1.55 * S, 1.15 * S],
+        ], 0.62, 1, 1, 1, 1);
+        return g;
+    }
     var body = [
         [0, -2.48 * S],
         [-1.18 * S, 0.52 * S],
@@ -1174,21 +1879,52 @@ function capVertices(geom, maxV) {
 function buildScene(roads, routePts, opt) {
     opt = opt || {};
     var style = opt.style || 'net';
+    var minimal = style === 'minimal';
     var windowOpt = {
-        ahead: opt.ahead != null ? opt.ahead : 480,
-        aheadFade: opt.aheadFade != null ? opt.aheadFade : 220,
-        behind: opt.behind != null ? opt.behind : 52,
-        side: opt.side != null ? opt.side : 280,
-        sideFade: opt.sideFade != null ? opt.sideFade : 120,
+        ahead: opt.ahead != null ? opt.ahead : (minimal ? 190 : 480),
+        aheadFade: opt.aheadFade != null ? opt.aheadFade : (minimal ? 70 : 220),
+        behind: opt.behind != null ? opt.behind : (minimal ? 36 : 52),
+        side: opt.side != null ? opt.side : (minimal ? 115 : 280),
+        sideFade: opt.sideFade != null ? opt.sideFade : (minimal ? 36 : 120),
         cam: opt.cam || cameraForStyle(style),
         vh: opt.vh || MESH_H,
-        minPx: ROAD_MIN_PX,
+        minPx: minimal ? ROAD_MIN_PX_MINIMAL : ROAD_MIN_PX,
+        minPartLen: minimal ? 10 : MIN_ROAD_PART_M,
         style: style,
     };
     var aligned = opt.skipAlign ? { roads: roads || [], route: routePts || [], snap: { snapped: false } }
         : alignWorld(roads || [], routePts || []);
     var list = dedupRoads(aligned.roads);
     var route = aligned.route || [];
+    if (minimal) list = selectJunctionRoads(list, route, windowOpt);
+    if (minimal) list = tidyJunctionArms(list);
+    if (minimal) list = joinArmsToRings(list);
+    if (minimal) windowOpt.cam = fitMinimalCamera(windowOpt.cam, list, route);
+    if (minimal && list) {
+        var rj, farA = 0, rp;
+        for (rj = 0; rj < list.length; rj++) {
+            if (list[rj].class !== 'roundabout' && list[rj].class !== 'trunk_roundabout') continue;
+            rp = list[rj].pts || [];
+            var pj;
+            for (pj = 0; pj < rp.length; pj++) {
+                if (-rp[pj].z > farA) farA = -rp[pj].z;
+            }
+        }
+        if (farA > 40) {
+            windowOpt.ahead = Math.max(windowOpt.ahead || 0, farA + 90);
+            /* Fade only after the far carriageway, so the oval stays solid. */
+            windowOpt.aheadFade = 24;
+        }
+    }
+    if (minimal && list) {
+        var ri;
+        for (ri = 0; ri < list.length; ri++) {
+            if (list[ri].class === 'roundabout' || list[ri].class === 'trunk_roundabout') {
+                windowOpt.ringPts = list[ri].pts;
+                break;
+            }
+        }
+    }
     windowOpt.routePts = route;
     var roadsLow = emptyGeom();
     var roadsHighStroke = emptyGeom();
@@ -1197,11 +1933,8 @@ function buildScene(roads, routePts, opt) {
     var glowG = emptyGeom();
     var coreG = emptyGeom();
     var i;
-    var minimal = opt.style === 'minimal';
-    if (!minimal) {
-        for (i = 0; i < list.length; i++) {
-            appendRoadParts(roadsLow, roadsHighStroke, roadsHigh, list[i], windowOpt);
-        }
+    for (i = 0; i < list.length; i++) {
+        appendRoadParts(roadsLow, roadsHighStroke, roadsHigh, list[i], windowOpt);
     }
     appendRouteLayers(underlay, glowG, coreG, route, windowOpt);
     capVertices(roadsLow, 16000);
@@ -1217,7 +1950,7 @@ function buildScene(roads, routePts, opt) {
         underlay: ensureGeom(underlay),
         glow: ensureGeom(glowG),
         core: ensureGeom(coreG),
-        car: carGeom(),
+        car: carGeom(minimal ? chevronScale(windowOpt.cam, windowOpt.vh) : 1.30, minimal),
         roads: ensureGeom(roadsLow),
         window: windowOpt,
         snap: aligned.snap,
@@ -1370,8 +2103,7 @@ function shadeRoad(edge, fade, cr, cg, cb, ca, glow) {
         aa = aa * aa;
         a = ca * fade * aa;
     } else {
-        aa = 1 - smoothstep(0.48, 1, e);
-        aa = aa * aa * (3 - 2 * aa);
+        aa = 1 - smoothstep(0.84, 1, e);
         a = ca * fade * aa;
     }
     return { r: cr, g: cg, b: cb, a: a };
@@ -1551,6 +2283,197 @@ function partLook(which) {
     return { vs: ROAD_VS, fs: ROAD_FS, depth: 1, cull: 'none', blend: 'alpha' };
 }
 
+
+function copyCam(src) {
+    var c = {}, k;
+    src = src || {};
+    for (k in src) if (Object.prototype.hasOwnProperty.call(src, k)) c[k] = src[k];
+    return c;
+}
+
+
+function projectToMesh(cam, x, y, z, w, h) {
+    var mvp = mul4(projMatrix(cam, w / h), viewMatrix(cam));
+    var cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+    var cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+    var cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+    if (cw <= 1e-4) return null;
+    return {
+        x: (cx / cw * 0.5 + 0.5) * w,
+        y: (1 - (cy / cw * 0.5 + 0.5)) * h,
+    };
+}
+
+function framingFits(cam, pts, w, h, margin) {
+    var i, p, n = 0;
+    for (i = 0; i < pts.length; i++) {
+        p = projectToMesh(cam, pts[i].x, pts[i].y || 0, pts[i].z, w, h);
+        if (!p) return false;
+        if (p.x < margin || p.x > w - margin || p.y < margin || p.y > h - margin) return false;
+        n++;
+    }
+    return n > 0;
+}
+
+function framingArea(cam, pts, w, h) {
+    var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, i, p, n = 0;
+    for (i = 0; i < pts.length; i++) {
+        p = projectToMesh(cam, pts[i].x, pts[i].y || 0, pts[i].z, w, h);
+        if (!p) return 0;
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+        n++;
+    }
+    if (!n) return 0;
+    return Math.max(0, maxX - minX) * Math.max(0, maxY - minY);
+}
+
+/** Frame an oblique 2.5D junction card around the car, the south
+ *  approach, the driven circulating arc, and the exit. The far side
+ *  of a long oval may recede or be cropped — do not pull back to a
+ *  top-down stadium map just to keep every metre of ring on screen. */
+function collectCardFocus(roads, route) {
+    var must = [];
+    var nice = [];
+    var ring = null, i, j, p, a;
+    roads = roads || [];
+    for (i = 0; i < roads.length; i++) {
+        if (roads[i].class === 'roundabout' || roads[i].class === 'trunk_roundabout') {
+            ring = roads[i];
+            break;
+        }
+    }
+    must.push({ x: 0, y: 0, z: 0 });
+    must.push({ x: 0, y: 0, z: 6 });
+    if (route && route.length) {
+        for (i = 0; i < route.length; i++) {
+            p = route[i];
+            a = -p.z;
+            if (a < -6 || a > 155) continue;
+            if (a <= 110) must.push({ x: p.x, y: p.y || 0, z: p.z });
+            else nice.push({ x: p.x, y: p.y || 0, z: p.z });
+        }
+    }
+    var st = ring && ring.pts ? ringCenter(ring.pts) : null;
+    if (ring && ring.pts && st) {
+        var midA = -st.cz;
+        for (i = 0; i < ring.pts.length; i++) {
+            p = ring.pts[i];
+            a = -p.z;
+            var eastish = p.x >= st.cx - st.r * 0.12;
+            var southish = a <= midA + st.r * 0.35;
+            if (eastish && a <= 125) must.push({ x: p.x, y: 0, z: p.z });
+            else if ((eastish || southish) && a <= 200) nice.push({ x: p.x, y: 0, z: p.z });
+        }
+    }
+    return { must: must, nice: nice, ring: ring, st: st };
+}
+
+function focusInFrame(cam, pts, w, h, margin) {
+    var i, p, n = 0, miss = 0;
+    if (!pts || !pts.length) return true;
+    for (i = 0; i < pts.length; i++) {
+        p = projectToMesh(cam, pts[i].x, pts[i].y || 0, pts[i].z, w, h);
+        if (!p) { miss++; continue; }
+        if (p.x < margin || p.x > w - margin || p.y < margin || p.y > h - margin) miss++;
+        else n++;
+    }
+    return n > 0 && miss / pts.length <= 0.08;
+}
+
+function fitMinimalCamera(baseCam, roads, route) {
+    var cam = copyCam(baseCam || MINIMAL_CAMERA);
+    var focus = collectCardFocus(roads, route);
+    if (!focus.must || focus.must.length < 3 || !focus.ring) return cam;
+    var pts = focus.must;
+    var i, minA = 1e15, maxA = -1e15, minX = 1e15, maxX = -1e15, sumX = 0, sumA = 0;
+    for (i = 0; i < pts.length; i++) {
+        var a = -pts[i].z, x = pts[i].x;
+        if (a < minA) minA = a;
+        if (a > maxA) maxA = a;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        sumX += x;
+        sumA += a;
+    }
+    var midX = sumX / pts.length;
+    var lookA = Math.max(36, Math.min(90, sumA / pts.length));
+    var w = MESH_W, h = MESH_H;
+    var best = null, bestScore = -1e15;
+    var pi, hi, li, pitch, height, back, camAhead, trial, area, score, carP, look;
+    var pitches = [44, 48, 52];
+    var heights = [110, 122, 134, 148, 162];
+    var looks = [lookA - 8, lookA, lookA + 10];
+    for (pi = 0; pi < pitches.length; pi++) {
+        pitch = pitches[pi];
+        for (hi = 0; hi < heights.length; hi++) {
+            height = heights[hi];
+            back = height / Math.tan(pitch * Math.PI / 180);
+            for (li = 0; li < looks.length; li++) {
+                look = looks[li];
+                if (look < 24) look = 24;
+                camAhead = look - back;
+                /* Keep the camera behind the car so the view is chase-oblique. */
+                if (camAhead > -8) camAhead = -8;
+                trial = copyCam(cam);
+                trial.cx = midX + 6;
+                trial.cy = height;
+                trial.cz = -camAhead;
+                trial.crx = -pitch;
+                trial.cry = 0;
+                trial.fov = 42;
+                trial.near = 3.5;
+                trial.far = Math.max(520, maxA + height + 160);
+                if (!focusInFrame(trial, focus.must, w, h, 6)) continue;
+                if (focus.ring && focus.ring.pts && !focusInFrame(trial, focus.ring.pts, w, h, 6)) continue;
+                carP = projectToMesh(trial, 0, 0, 0, w, h);
+                if (!carP) continue;
+                /* Chevron in the lower portion of the card, with a little air. */
+                if (carP.y < h * 0.52 || carP.y > h * 0.92) continue;
+                if (carP.x < w * 0.18 || carP.x > w * 0.62) continue;
+                area = framingArea(trial, focus.must, w, h);
+                if (area < 1) continue;
+                var niceArea = framingArea(trial, focus.nice, w, h);
+                /* Prefer a compact 2.5D card (mid pitch, modest height)
+                   over a side-on elevation or a nadir stadium. */
+                score = area * 1.0 + niceArea * 0.22;
+                score *= 1.15 - Math.abs(pitch - 52) / 40;
+                if (height > 128) score *= 0.78;
+                if (height < 78) score *= 0.9;
+                var carSize = 0;
+                var tip = projectToMesh(trial, 0, 0, -8, w, h);
+                if (tip && carP) carSize = Math.abs(carP.y - tip.y);
+                if (carSize < 16) score *= 0.6;
+                /* A north cap sliced by the frustum looks like a flat lid.
+                   Reward keeping it in with a margin, or cropping it clearly
+                   off-screen; penalise a razor clip along the top edge. */
+                if (focus.ring && focus.ring.pts) {
+                    var nj, np, nTop = 0, nIn = 0, nClip = 0, minY = 1e9, maxY = -1e9, minXR = 1e9, maxXR = -1e9;
+                    for (nj = 0; nj < focus.ring.pts.length; nj++) {
+                        np = projectToMesh(trial, focus.ring.pts[nj].x, 0, focus.ring.pts[nj].z, w, h);
+                        if (!np) { nTop++; continue; }
+                        if (np.y < minY) minY = np.y;
+                        if (np.y > maxY) maxY = np.y;
+                        if (np.x < minXR) minXR = np.x;
+                        if (np.x > maxXR) maxXR = np.x;
+                        if (np.y < 4) nClip++;
+                        else if (np.y >= 8 && np.y < h && np.x >= 0 && np.x <= w) nIn++;
+                    }
+                    if (nClip > 3 && nIn > 8) score *= 0.55;
+                    var rw = Math.max(1, maxXR - minXR), rh = Math.max(1, maxY - minY);
+                    var aspect = rh / rw;
+                    if (aspect > 0.55 && aspect < 1.55) score *= 1.12;
+                    if (aspect < 0.4) score *= 0.7;
+                }
+                if (score > bestScore) { bestScore = score; best = trial; }
+            }
+        }
+    }
+    return best || cam;
+}
+
 function cameraForStyle(style) {
     return (style === 'minimal') ? MINIMAL_CAMERA : DEFAULT_CAMERA;
 }
@@ -1577,6 +2500,7 @@ module.exports = {
     DEFAULT_CAMERA: DEFAULT_CAMERA,
     MINIMAL_CAMERA: MINIMAL_CAMERA,
     cameraForStyle: cameraForStyle,
+    fitMinimalCamera: fitMinimalCamera,
     MESH_W: MESH_W,
     MESH_H: MESH_H,
     GREY: GREY,
@@ -1588,6 +2512,9 @@ module.exports = {
     ROUTE_MIN_PX_MINIMAL: ROUTE_MIN_PX_MINIMAL,
     ROUTE_GLOW_MIN_PX: ROUTE_GLOW_MIN_PX,
     ROUTE_GLOW_MIN_PX_MINIMAL: ROUTE_GLOW_MIN_PX_MINIMAL,
+    ROAD_MIN_PX_MINIMAL: ROAD_MIN_PX_MINIMAL,
+    JUNCTION: JUNCTION,
+    selectJunctionRoads: selectJunctionRoads,
     ROUTE_START_AHEAD: ROUTE_START_AHEAD,
     buildScene: buildScene,
     carGeom: carGeom,
